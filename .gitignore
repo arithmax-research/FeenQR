@@ -43,3 +43,9 @@ Caddyfile
 !/vpn/README.md
 /vpn/.gitkeep
 *.ovpn
+
+# Docker Compose with credentials (never commit — server has its own copy)
+docker-compose.yml
+
+# YouTube cookies (session data — never commit)
+Scripts/youtube_cookies.txt

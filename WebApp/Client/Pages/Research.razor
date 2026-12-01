@@ -2562,6 +2562,7 @@
                     // Display the first video's transcript
                     currentTranscript = result1.Transcript;
                     currentVideoTitle = result1.Title;
+                    StateHasChanged(); // Show transcript immediately while analysis runs
 
                     // Generate initial analysis
                     var analysisResponse = await Http.PostAsJsonAsync("api/research/analyze-video-content", new 

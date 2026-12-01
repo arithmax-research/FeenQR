@@ -176,9 +176,26 @@ ok "Local manifest    : $(wc -l < "$WORK_DIR/local.sums" | tr -d ' ') files"
 
 info "Remote : /app inside $CONTAINER (ignores logs/, uploads/, Scripts/)"
 wait_for_container_running
-ssh_run "CONTAINER='$CONTAINER' bash -s" <<'REMOTE' > "$WORK_DIR/container.raw"
+# Small delay to let container fully stabilize after being detected as running
+sleep 3
+# Retry docker exec in case container briefly restarts between checks
+REMOTE_SUCCESS=0
+for attempt in $(seq 1 5); do
+  if ssh_run "CONTAINER='$CONTAINER' bash -s" <<'REMOTE' > "$WORK_DIR/container.raw" 2>&1
 docker exec "$CONTAINER" sh -c 'find /app -type f -not -path "/app/logs/*" -not -path "/app/uploads/*" -not -path "/app/Scripts/*" -print0 | xargs -0 md5sum'
 REMOTE
+  then
+    REMOTE_SUCCESS=1
+    break
+  fi
+  warn "Remote hash collection attempt $attempt failed, retrying in 3s..."
+  sleep 3
+done
+if [ "$REMOTE_SUCCESS" -ne 1 ]; then
+  err "Failed to collect remote hashes after 5 attempts — container may be crash-looping"
+  ssh_run "docker logs --tail 20 '$CONTAINER' 2>&1" | sed 's/^/        /' || true
+  exit 1
+fi
 awk '{h=$1; sub(/^[0-9a-f]+ +/,""); sub(/^\/app\//,""); print h"\t"$0}' "$WORK_DIR/container.raw" \
   | LC_ALL=C sort > "$WORK_DIR/container.sums"
 ok "Container manifest: $(wc -l < "$WORK_DIR/container.sums" | tr -d ' ') files"
@@ -223,10 +240,23 @@ fi
 
 header "Uploading into $CONTAINER"
 wait_for_container_running
-UPLOAD_START="$(date +%s)"
-( cd "$PUBLISH_DIR" && tar czf - $TAR_OPTS -T "$WORK_DIR/delta.txt" ) \
-  | ssh $SSH_OPTS -i "$SSH_KEY" "$SSH_USER@$SSH_HOST" "docker exec -i $CONTAINER tar xzf - -C /app"
-ok "Uploaded in $(( $(date +%s) - UPLOAD_START ))s"
+sleep 3
+UPLOAD_SUCCESS=0
+for attempt in $(seq 1 5); do
+  if ( cd "$PUBLISH_DIR" && tar czf - $TAR_OPTS -T "$WORK_DIR/delta.txt" ) \
+    | ssh $SSH_OPTS -i "$SSH_KEY" "$SSH_USER@$SSH_HOST" "docker exec -i $CONTAINER tar xzf - -C /app" 2>&1
+  then
+    UPLOAD_SUCCESS=1
+    break
+  fi
+  warn "Upload attempt $attempt failed, retrying in 3s..."
+  sleep 3
+done
+if [ "$UPLOAD_SUCCESS" -ne 1 ]; then
+  err "Failed to upload after 5 attempts — container may be crash-looping"
+  exit 1
+fi
+ok "Uploaded"
 
 header "Restarting $CONTAINER"
 ssh_run "docker restart '$CONTAINER' >/dev/null"
