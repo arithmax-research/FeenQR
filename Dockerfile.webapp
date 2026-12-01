@@ -24,7 +24,7 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS restore
 WORKDIR /src
 # Parallel compilation — 0 = use all available CPU cores
-ENV DASHDOTNET_JOBS=0
+ENV DOTNET_JOBS=0
 COPY NuGet.config ./
 COPY QuantResearchAgent.csproj ./
 COPY WebApp/Core/Core.csproj WebApp/Core/
@@ -39,7 +39,7 @@ FROM restore AS build
 # Copy all source code
 COPY . .
 # Quick build with parallel compilation on ALL cores.
-# DASHDOTNET_JOBS=0 → auto-detect CPU count.
+# DOTNET_JOBS=0 → auto-detect CPU count.
 RUN --mount=type=cache,target=/root/.nuget/packages,sharing=locked \
     dotnet publish WebApp/Server/Server.csproj -c Release -o /app/publish \
         /p:UseAppHost=false /p:UseSharedCompilation=true
@@ -68,8 +68,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     curl \
     ca-certificates && \
     pip3 install --no-cache-dir --break-system-packages \
-    "yt-dlp[default]" \
-    yt-dlp-ejs \
+    yt-dlp \
     python-dotenv \
     fastembed \
     numpy \

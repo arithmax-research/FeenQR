@@ -230,160 +230,7 @@
         margin-bottom: 1.5rem;
     }
 
-    .reddit-posts-card {
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid rgba(255, 255, 255, 0.1);
-        border-radius: 12px;
-        overflow: hidden;
-        margin-bottom: 1.5rem;
-    }
 
-    .reddit-posts-header {
-        padding: 1rem 1.25rem;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        gap: 1rem;
-        flex-wrap: wrap;
-    }
-
-    .reddit-posts-list {
-        padding: 1rem;
-        display: grid;
-        gap: 0.85rem;
-    }
-
-    .reddit-post-card {
-        background: rgba(255, 255, 255, 0.025);
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        border-radius: 10px;
-        padding: 1rem;
-        display: flex;
-        flex-direction: column;
-        gap: 0.85rem;
-    }
-
-    .reddit-post-card.bullish {
-        border-left: 4px solid #10b981;
-    }
-
-    .reddit-post-card.bearish {
-        border-left: 4px solid #ef4444;
-    }
-
-    .reddit-post-card.neutral {
-        border-left: 4px solid #9ca3af;
-    }
-
-    .reddit-post-card-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-start;
-        gap: 1rem;
-        flex-wrap: wrap;
-    }
-
-    .reddit-post-visual {
-        min-width: 170px;
-        display: flex;
-        flex-direction: column;
-        align-items: flex-end;
-        gap: 0.35rem;
-    }
-
-    .reddit-score-track {
-        width: 100%;
-        height: 6px;
-        border-radius: 999px;
-        background: rgba(255, 255, 255, 0.08);
-        overflow: hidden;
-    }
-
-    .reddit-score-fill {
-        height: 100%;
-        border-radius: 999px;
-    }
-
-    .reddit-score-fill.bullish {
-        background: linear-gradient(90deg, #10b981, #34d399);
-    }
-
-    .reddit-score-fill.bearish {
-        background: linear-gradient(90deg, #ef4444, #f87171);
-    }
-
-    .reddit-score-fill.neutral {
-        background: linear-gradient(90deg, #6b7280, #9ca3af);
-    }
-
-    .reddit-topic-list {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.35rem;
-    }
-
-    .reddit-topic-chip {
-        padding: 0.2rem 0.5rem;
-        border-radius: 999px;
-        background: rgba(255, 255, 255, 0.06);
-        color: #d1d5db;
-        font-size: 0.72rem;
-        line-height: 1.2;
-    }
-
-    .reddit-post-footer {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        gap: 1rem;
-        flex-wrap: wrap;
-        font-size: 0.8rem;
-        color: #9ca3af;
-    }
-
-    .reddit-post-title {
-        color: #ffffff;
-        font-size: 0.95rem;
-        font-weight: 700;
-        margin-bottom: 0.5rem;
-        line-height: 1.45;
-    }
-
-    .reddit-post-meta {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.5rem 0.85rem;
-        color: #9ca3af;
-        font-size: 0.75rem;
-        margin-bottom: 0.75rem;
-    }
-
-    .reddit-post-content {
-        color: #d1d5db;
-        line-height: 1.6;
-        font-size: 0.9rem;
-        white-space: pre-wrap;
-        margin-bottom: 0.85rem;
-    }
-
-    .reddit-post-link {
-        color: #60a5fa;
-        font-size: 0.8rem;
-        text-decoration: none;
-    }
-
-    .reddit-post-link:hover {
-        text-decoration: underline;
-    }
-
-    .sentiment-score {
-        display: flex;
-        align-items: center;
-        gap: 1rem;
-        margin-bottom: 1rem;
-        flex-wrap: wrap;
-    }
 
     .score-badge {
         padding: 0.5rem 1rem;
@@ -540,27 +387,7 @@
         border-radius: 0 8px 8px 0;
     }
 
-    .subreddit-card {
-        background: rgba(255, 255, 255, 0.02);
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        border-radius: 8px;
-        padding: 1rem;
-        margin-bottom: 1rem;
-    }
 
-    .subreddit-name {
-        color: #10b981;
-        font-weight: 600;
-        margin-bottom: 0.5rem;
-    }
-
-    .pulse-card {
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid rgba(255, 255, 255, 0.1);
-        border-radius: 12px;
-        padding: 1.5rem;
-        text-align: center;
-    }
 
     .pulse-mood {
         font-size: 2rem;
@@ -586,7 +413,6 @@
         <div class="tab-navigation">
             <button class="tab-btn @(activeTab == "symbol" ? "active" : "")" @onclick='() => SwitchTab("symbol")'>Symbol Sentiment</button>
             <button class="tab-btn @(activeTab == "market" ? "active" : "")" @onclick='() => SwitchTab("market")'>Market Sentiment</button>
-            <button class="tab-btn @(activeTab == "reddit" ? "active" : "")" @onclick='() => SwitchTab("reddit")'>Reddit Analysis</button>
             <button class="tab-btn @(activeTab == "trending" ? "active" : "")" @onclick='() => SwitchTab("trending")'>Trending</button>
             <button class="tab-btn @(activeTab == "compare" ? "active" : "")" @onclick='() => SwitchTab("compare")'>Compare</button>
             <button class="tab-btn @(activeTab == "pulse" ? "active" : "")" @onclick='() => SwitchTab("pulse")'>Market Pulse</button>
@@ -1123,382 +949,6 @@
             </div>
         }
 
-        @if (activeTab == "reddit")
-        {
-            <!-- Left Panel: Subreddit Sources -->
-            <div class="sources-panel">
-                <div class="sources-header">
-                    <h3 style="color: #ffffff; font-size: 1rem; margin: 0;">Subreddit Analysis</h3>
-                    @if (redditSentiment is not null && ((System.Text.Json.JsonElement)redditSentiment).ValueKind != System.Text.Json.JsonValueKind.Null)
-                    {
-                        var rs = (System.Text.Json.JsonElement)redditSentiment;
-                        <p style="color: #9ca3af; font-size: 0.8rem; margin: 0.25rem 0 0 0;">
-                            @GetIntProperty(rs, "totalPostsAnalyzed") posts analyzed
-                        </p>
-                    }
-                </div>
-                <div class="sources-list">
-                    @if (isLoading)
-                    {
-                        <div style="text-align: center; padding: 2rem; color: #9ca3af;">
-                            <div class="spinner" style="width: 40px; height: 40px;"></div>
-                            <p style="margin-top: 1rem;">Scraping Reddit...</p>
-                        </div>
-                    }
-                    else if (redditSentiment is not null && ((System.Text.Json.JsonElement)redditSentiment).ValueKind != System.Text.Json.JsonValueKind.Null)
-                    {
-                        var rs = (System.Text.Json.JsonElement)redditSentiment;
-                        if (rs.TryGetProperty("subredditAnalyses", out var subredditAnalyses))
-                        {
-                            @foreach (var analysis in subredditAnalyses.EnumerateArray())
-                            {
-                                var sentiment = GetStringProperty(analysis, "sentiment");
-                                <div class="source-item @GetSentimentClass(sentiment)">
-                                    <div class="source-title">r/@GetStringProperty(analysis, "subreddit")</div>
-                                    <div class="source-meta">
-                                        <span class="source-sentiment-badge @GetSentimentClass(sentiment)"
-                                              style="background: @(GetSentimentClass(sentiment) == "bullish" ? "rgba(16, 185, 129, 0.2)" : GetSentimentClass(sentiment) == "bearish" ? "rgba(239, 68, 68, 0.2)" : "rgba(156, 163, 175, 0.2)"); 
-                                                     color: @GetSentimentColor(sentiment);">
-                                            @sentiment
-                                        </span>
-                                        <span>@GetIntProperty(analysis, "postsAnalyzed") posts</span>
-                                    </div>
-                                    <div style="margin-top: 0.5rem; display: flex; gap: 0.75rem; font-size: 0.75rem;">
-                                        <span style="color: #10b981;">@((GetDoubleProperty(analysis, "bullishPercentage") * 100).ToString("F0"))% bullish</span>
-                                        <span style="color: #ef4444;">@((GetDoubleProperty(analysis, "bearishPercentage") * 100).ToString("F0"))% bearish</span>
-                                    </div>
-                                </div>
-                            }
-                        }
-                    }
-                    else if (!isLoading)
-                    {
-                        <div style="text-align: center; padding: 2rem; color: #9ca3af;">
-                            <p>Enter a symbol to see Reddit analysis</p>
-                        </div>
-                    }
-                </div>
-            </div>
-
-            <!-- Right Panel: Analysis -->
-            <div class="analysis-panel">
-                <div class="analysis-header">
-                    <h2 style="color: #ffffff; font-size: 1.25rem; margin: 0;">Reddit Sentiment Analysis</h2>
-                    <p style="color: #9ca3af; font-size: 0.875rem; margin: 0.5rem 0 0 0;">Analyze sentiment across financial subreddits and archive the matching posts in Qdrant</p>
-                    
-                    <div class="search-bar" style="margin-top: 1rem;">
-                        <input type="text" class="search-input" placeholder="Enter symbol (e.g., GME, AMC)" @bind="redditSymbol" @onkeypress="HandleKeyPress" />
-                        <button class="search-btn" @onclick="AnalyzeRedditSentiment" disabled="@isLoading">Analyze</button>
-                        <button class="search-btn danger" @onclick="ClearStoredRedditPosts" disabled="@(isLoading || isClearingRedditArchive || string.IsNullOrWhiteSpace(redditSymbol))">
-                            @(isClearingRedditArchive ? "Clearing..." : "Clear Stored")
-                        </button>
-                    </div>
-                </div>
-                <div class="analysis-content">
-                    @if (isLoadingRedditSocial)
-                    {
-                        <div style="text-align: center; padding: 1rem; color: #9ca3af; font-size: 0.8rem;">
-                            <p style="margin: 0;">Loading Eulerpool social sentiment via achest...</p>
-                        </div>
-                    }
-                    else if (redditSocialSentiment is not null && ((System.Text.Json.JsonElement)redditSocialSentiment).ValueKind == System.Text.Json.JsonValueKind.Object)
-                    {
-                        var social = (System.Text.Json.JsonElement)redditSocialSentiment;
-                        <div class="sentiment-card" style="margin-bottom: 1.5rem;">
-                            <div style="display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap;">
-                                <h3 style="color: #ffffff; margin: 0; font-size: 1rem;">Eulerpool Reddit Social Sentiment</h3>
-                                <span style="color: #9ca3af; font-size: 0.7rem;">achest &rarr; markets.social_sentiment</span>
-                            </div>
-
-                            @if (!GetBoolProperty(social, "available"))
-                            {
-                                <p style="color: #f59e0b; margin: 0.75rem 0 0 0; font-size: 0.85rem;">
-                                    @(string.IsNullOrWhiteSpace(GetStringProperty(social, "message")) ? "No aggregated social sentiment returned for this ticker." : GetStringProperty(social, "message"))
-                                </p>
-                            }
-                            else
-                            {
-                                <div class="sentiment-score" style="margin-top: 0.75rem;">
-                                    <span class="score-badge @GetSentimentClass(GetStringProperty(social, "sentiment"))">
-                                        @GetStringProperty(social, "sentiment")
-                                    </span>
-                                    <span style="color: #9ca3af; font-size: 0.8rem;">
-                                        @GetStringProperty(social, "fromDate") &rarr; @GetStringProperty(social, "toDate") (@GetIntProperty(social, "days") days)
-                                    </span>
-                                </div>
-
-                                <div class="metric-grid" style="margin-top: 1rem;">
-                                    <div class="metric-card">
-                                        <div class="metric-label">Avg score</div>
-                                        <div class="metric-value">@GetDoubleProperty(social, "averageSentimentScore").ToString("F3")</div>
-                                    </div>
-                                    <div class="metric-card">
-                                        <div class="metric-label">Mentions</div>
-                                        <div class="metric-value">@GetIntProperty(social, "totalMentions")</div>
-                                    </div>
-                                    <div class="metric-card">
-                                        <div class="metric-label">Bullish mentions</div>
-                                        <div class="metric-value" style="color: #10b981;">@GetIntProperty(social, "totalBullish")</div>
-                                    </div>
-                                    <div class="metric-card">
-                                        <div class="metric-label">Bearish mentions</div>
-                                        <div class="metric-value" style="color: #ef4444;">@GetIntProperty(social, "totalBearish")</div>
-                                    </div>
-                                </div>
-
-                                <div style="display: flex; gap: 1.5rem; flex-wrap: wrap; margin-top: 1rem; font-size: 0.8rem; color: #9ca3af;">
-                                    <span>Trend: <strong style="color: #e5e7eb;">@GetStringProperty(social, "sentimentTrend")</strong></span>
-                                    <span>Mentions: <strong style="color: #e5e7eb;">@GetStringProperty(social, "mentionTrend")</strong> (@GetDoubleProperty(social, "mentionChangePercent").ToString("F1")%)</span>
-                                    <span>Rank: <strong style="color: #e5e7eb;">@GetIntProperty(social, "latestRank")</strong>@(GetBoolProperty(social, "trending") ? " - trending" : "")</span>
-                                    <span>Bullish / bearish signals: <strong style="color: #e5e7eb;">@GetIntProperty(social, "totalBullish") / @GetIntProperty(social, "totalBearish")</strong></span>
-                                    <span>Bullish share of signals: <strong style="color: #e5e7eb;">@((GetDoubleProperty(social, "bullishShare") * 100).ToString("F1"))%</strong></span>
-                                </div>
-
-                                @if (HasProperty(social, "series") && GetArrayLength(social, "series") > 0 && social.TryGetProperty("series", out var socialSeries))
-                                {
-                                    <div style="margin-top: 1rem;">
-                                        <div style="color: #9ca3af; font-size: 0.7rem; margin-bottom: 0.4rem; text-transform: uppercase; letter-spacing: 0.05em;">Daily mentions &amp; sentiment (newest first)</div>
-                                        <div style="color: #6b7280; font-size: 0.68rem; margin-bottom: 0.5rem;">Eulerpool counts bullish/bearish mentions independently of the post count, so they are not a subset of it.</div>
-                                        <div style="display: flex; flex-direction: column; gap: 0.35rem;">
-                                            @foreach (var socialRow in socialSeries.EnumerateArray().Take(10))
-                                            {
-                                                var socialScore = GetDoubleProperty(socialRow, "sentimentScore");
-                                                var socialLabel = socialScore >= 0.15 ? "Bullish" : socialScore <= -0.15 ? "Bearish" : "Neutral";
-                                                <div style="display: flex; align-items: center; gap: 0.75rem; font-size: 0.8rem; padding: 0.35rem 0.5rem; border-radius: 4px; background: rgba(255, 255, 255, 0.03);">
-                                                    <span style="color: #e5e7eb; min-width: 5.5rem;">@GetStringProperty(socialRow, "date")</span>
-                                                    <span style="color: #9ca3af; min-width: 6rem;">@GetIntProperty(socialRow, "mentions") mentions</span>
-                                                    <span style="color: #10b981; min-width: 2.5rem;">+@GetIntProperty(socialRow, "bullish")</span>
-                                                    <span style="color: #ef4444; min-width: 2.5rem;">-@GetIntProperty(socialRow, "bearish")</span>
-                                                    <span class="score-badge @GetSentimentClass(socialLabel)" style="padding: 0.1rem 0.45rem;">@socialScore.ToString("F2")</span>
-                                                    @if (GetIntProperty(socialRow, "rank") > 0)
-                                                    {
-                                                        <span style="color: #9ca3af;">rank @GetIntProperty(socialRow, "rank")</span>
-                                                    }
-                                                </div>
-                                            }
-                                        </div>
-                                    </div>
-                                }
-                            }
-                        </div>
-                    }
-
-                    @if (isLoading)
-                    {
-                        <div style="text-align: center; padding: 3rem; color: #9ca3af;">
-                            <div class="spinner"></div>
-                            <p>Scraping Reddit...</p>
-                        </div>
-                    }
-                    else if (redditSentiment is not null && ((System.Text.Json.JsonElement)redditSentiment).ValueKind != System.Text.Json.JsonValueKind.Null && ((System.Text.Json.JsonElement)redditSentiment).ValueKind != System.Text.Json.JsonValueKind.Undefined)
-                    {
-                        var rs = (System.Text.Json.JsonElement)redditSentiment;
-                        <div class="sentiment-card">
-                            <h3 style="color: #ffffff; margin-bottom: 1rem;">Reddit Sentiment for @GetStringProperty(rs, "symbol")</h3>
-                            
-                            <div class="sentiment-score">
-                                <span class="score-badge @GetSentimentClass(GetStringProperty(rs, "overallSentiment"))">
-                                    @GetStringProperty(rs, "overallSentiment")
-                                </span>
-                                <span style="color: #9ca3af;">Average Score: @GetDoubleProperty(rs, "averageSentimentScore").ToString("F2")</span>
-                                <span style="color: #9ca3af;">Posts: @GetIntProperty(rs, "totalPostsAnalyzed")</span>
-                            </div>
-
-                            <div style="margin-top: 1.5rem; padding: 1rem; background: rgba(16, 185, 129, 0.05); border-left: 3px solid #10b981; border-radius: 4px;">
-                                <h4 style="color: #10b981; margin-bottom: 0.5rem;">Community Sentiment</h4>
-                                <p style="color: #d1d5db; line-height: 1.6;">
-                                    The Reddit community shows @GetStringProperty(rs, "overallSentiment").ToLower() sentiment for @GetStringProperty(rs, "symbol")
-                                    based on FastEmbed scoring of @GetIntProperty(rs, "totalPostsAnalyzed") posts across multiple financial subreddits.
-                                </p>
-                            </div>
-
-                            <div class="metric-grid">
-                                <div class="metric-card">
-                                    <div class="metric-label">Posts archived</div>
-                                    <div class="metric-value">@GetIntProperty(rs, "storedPostCount")</div>
-                                </div>
-                                <div class="metric-card">
-                                    <div class="metric-label">Bullish posts</div>
-                                    <div class="metric-value">@GetIntProperty(rs, "bullishPosts")</div>
-                                </div>
-                                <div class="metric-card">
-                                    <div class="metric-label">Bearish posts</div>
-                                    <div class="metric-value">@GetIntProperty(rs, "bearishPosts")</div>
-                                </div>
-                                <div class="metric-card">
-                                    <div class="metric-label">Neutral posts</div>
-                                    <div class="metric-value">@GetIntProperty(rs, "neutralPosts")</div>
-                                </div>
-                            </div>
-                        </div>
-
-                        if (HasProperty(rs, "storedPosts") && GetArrayLength(rs, "storedPosts") > 0 && rs.TryGetProperty("storedPosts", out var storedPosts))
-                        {
-                            <div class="reddit-posts-card">
-                                <div class="reddit-posts-header">
-                                    <div>
-                                        <h3 style="color: #ffffff; margin: 0; font-size: 1rem;">Stored Reddit Posts</h3>
-                                        <p style="color: #9ca3af; margin: 0.35rem 0 0 0; font-size: 0.8rem;">Archived in Qdrant for later review or clearing</p>
-                                    </div>
-                                    <div style="color: #9ca3af; font-size: 0.8rem;">@GetArrayLength(rs, "storedPosts") posts</div>
-                                </div>
-                                <div class="reddit-posts-list">
-                                    @foreach (var post in storedPosts.EnumerateArray())
-                                    {
-                                        var sentimentLabel = GetStringProperty(post, "sentimentLabel");
-                                        var sentimentClass = GetSentimentClass(sentimentLabel);
-                                        var displaySentiment = sentimentClass == "bullish" ? "Bullish" : sentimentClass == "bearish" ? "Bearish" : "Neutral";
-                                        var sentimentScore = GetDoubleProperty(post, "sentimentScore");
-                                        var confidence = GetDoubleProperty(post, "sentimentConfidence");
-                                        var scoreWidth = Math.Max(6, Math.Min(100, Math.Abs(confidence) * 100));
-
-                                        <div class="reddit-post-card @sentimentClass">
-                                            <div class="reddit-post-card-header">
-                                                <div style="flex: 1; min-width: 0;">
-                                                    <div class="reddit-post-title">@GetStringProperty(post, "title")</div>
-                                                    <div class="reddit-post-meta">
-                                                        <span>r/@GetStringProperty(post, "subreddit")</span>
-                                                        <span>@GetStringProperty(post, "author")</span>
-                                                        <span>@GetIntProperty(post, "score") score</span>
-                                                        <span>@GetIntProperty(post, "comments") comments</span>
-                                                        <span>@GetStringProperty(post, "publishedDate")</span>
-                                                    </div>
-                                                </div>
-                                                <div class="reddit-post-visual">
-                                                    <span class="score-badge @sentimentClass">@displaySentiment</span>
-                                                    <span style="color: #9ca3af; font-size: 0.75rem;">Score @sentimentScore.ToString("F2")</span>
-                                                    <span style="color: #9ca3af; font-size: 0.75rem;">Confidence @confidence.ToString("P0")</span>
-                                                    <div class="reddit-score-track">
-                                                        <div class="reddit-score-fill @sentimentClass" style="width: @scoreWidth.ToString("F0")%;"></div>
-                                                    </div>
-                                                </div>
-                                            </div>
-
-                                            @if (HasProperty(post, "keyTopics") && GetArrayLength(post, "keyTopics") > 0 && post.TryGetProperty("keyTopics", out var keyTopics))
-                                            {
-                                                <div class="reddit-topic-list">
-                                                    @foreach (var topic in keyTopics.EnumerateArray().Take(5))
-                                                    {
-                                                        <span class="reddit-topic-chip">@topic.GetString()</span>
-                                                    }
-                                                </div>
-                                            }
-
-                                            @if (!string.IsNullOrWhiteSpace(GetStringProperty(post, "content")))
-                                            {
-                                                <div class="reddit-post-content">@GetStringProperty(post, "content")</div>
-                                            }
-
-                                            <div class="reddit-post-footer">
-                                                <span>Impact: @GetStringProperty(post, "impact")</span>
-                                                <a class="reddit-post-link" href="@GetStringProperty(post, "url")" target="_blank" rel="noreferrer">Open post</a>
-                                            </div>
-                                        </div>
-                                    }
-                                </div>
-                            </div>
-                        }
-                    }
-                    else
-                    {
-                        <div style="text-align: center; padding: 3rem; color: #9ca3af;">
-                            <p>Enter a symbol above to analyze Reddit sentiment</p>
-                        </div>
-                    }
-                </div>
-            </div>
-        }
-
-        @if (activeTab == "trending")
-        {
-            <!-- Left Panel: Trending Symbols -->
-            <div class="sources-panel">
-                <div class="sources-header">
-                    <h3 style="color: #ffffff; font-size: 1rem; margin: 0;">Trending Symbols</h3>
-                    @if (trendingSymbols != null && trendingSymbols.Any())
-                    {
-                        <p style="color: #9ca3af; font-size: 0.8rem; margin: 0.25rem 0 0 0;">
-                            @trendingSymbols.Count symbols trending
-                        </p>
-                    }
-                </div>
-                <div class="sources-list">
-                    @if (isLoading)
-                    {
-                        <div style="text-align: center; padding: 2rem; color: #9ca3af;">
-                            <div class="spinner" style="width: 40px; height: 40px;"></div>
-                            <p style="margin-top: 1rem;">Fetching trending...</p>
-                        </div>
-                    }
-                    else if (trendingSymbols != null && trendingSymbols.Any())
-                    {
-                        @foreach (var item in trendingSymbols)
-                        {
-                            <div class="source-item neutral" @onclick="() => AnalyzeTrendingSymbol(item.symbol)" style="cursor: pointer;">
-                                <div class="source-title" style="color: #10b981; font-size: 1rem;">$@item.symbol</div>
-                                <div class="source-meta">
-                                    <span>@item.mentions mentions</span>
-                                    <span>•</span>
-                                    <span style="color: #10b981;">Click to analyze</span>
-                                </div>
-                            </div>
-                        }
-                    }
-                    else if (!isLoading)
-                    {
-                        <div style="text-align: center; padding: 2rem; color: #9ca3af;">
-                            <p>Click Refresh to see trending symbols</p>
-                        </div>
-                    }
-                </div>
-            </div>
-
-            <!-- Right Panel: Analysis -->
-            <div class="analysis-panel">
-                <div class="analysis-header">
-                    <h2 style="color: #ffffff; font-size: 1.25rem; margin: 0;">Trending on Reddit</h2>
-                    <p style="color: #9ca3af; font-size: 0.875rem; margin: 0.5rem 0 0 0;">Most mentioned stocks on WallStreetBets and r/stocks</p>
-                    
-                    <button class="search-btn" @onclick="GetTrendingSymbols" disabled="@isLoading" style="margin-top: 1rem; width: 100%;">
-                        @(isLoading ? "Loading..." : "Refresh Trending")
-                    </button>
-                </div>
-                <div class="analysis-content">
-                    @if (isLoading)
-                    {
-                        <div style="text-align: center; padding: 3rem; color: #9ca3af;">
-                            <div class="spinner"></div>
-                            <p>Fetching trending symbols...</p>
-                        </div>
-                    }
-                    else if (trendingSymbols != null && trendingSymbols.Any())
-                    {
-                        <div class="sentiment-card">
-                            <h3 style="color: #ffffff; margin-bottom: 1rem;">Top Trending Symbols</h3>
-                            <p style="color: #9ca3af; line-height: 1.6; margin-bottom: 1rem;">
-                                These symbols are currently trending on financial subreddits. Click any symbol on the left to analyze its sentiment in detail.
-                            </p>
-                            <div class="trending-list">
-                                @foreach (var item in trendingSymbols.Take(10))
-                                {
-                                    <div class="trending-item" @onclick="() => AnalyzeTrendingSymbol(item.symbol)">
-                                        <div class="trending-symbol">$@item.symbol</div>
-                                        <div class="trending-mentions">@item.mentions mentions</div>
-                                    </div>
-                                }
-                            </div>
-                        </div>
-                    }
-                    else
-                    {
-                        <div style="text-align: center; padding: 3rem; color: #9ca3af;">
-                            <p>Click "Refresh Trending" to see what's hot on Reddit</p>
-                        </div>
-                    }
-                </div>
-            </div>
-        }
-
         @if (activeTab == "compare")
         {
             <h2 style="color: #ffffff; margin-bottom: 1rem;">Compare Sentiment</h2>
@@ -1598,18 +1048,12 @@
     private int newsLimit = 20;
     private string assetClass = "stocks";
     private string specificAsset = "";
-    private string redditSymbol = "";
     private string compareSymbols = "";
 
     private dynamic? symbolSentiment;
     private dynamic? marketSentiment;
-    private dynamic? redditSentiment;
-    private dynamic? redditSocialSentiment;
-    private List<dynamic>? trendingSymbols;
     private List<dynamic>? comparisonResults;
     private dynamic? marketPulse;
-    private bool isClearingRedditArchive;
-    private bool isLoadingRedditSocial;
 
     private void SwitchTab(string tab)
     {
@@ -1622,7 +1066,6 @@
         if (e.Key == "Enter" && !isLoading)
         {
             if (activeTab == "symbol") await AnalyzeSymbolSentiment();
-            else if (activeTab == "reddit") await AnalyzeRedditSentiment();
         }
     }
 
@@ -1684,128 +1127,6 @@
         }
     }
 
-    private async Task AnalyzeRedditSentiment()
-    {
-        if (string.IsNullOrWhiteSpace(redditSymbol)) return;
-
-        isLoading = true;
-        redditSentiment = null;
-        StateHasChanged();
-
-        // achest/Eulerpool social sentiment (markets.social_sentiment) is fetched in parallel with
-        // the Reddit scrape so both sources can be shown side by side.
-        var socialTask = LoadRedditSocialSentimentAsync();
-
-        try
-        {
-            var response = await Http.GetAsync($"api/sentiment/reddit/{redditSymbol}?postsToAnalyze=50");
-            if (response.IsSuccessStatusCode)
-            {
-                redditSentiment = await response.Content.ReadFromJsonAsync<dynamic>();
-            }
-        }
-        catch (Exception ex)
-        {
-            await JS.InvokeVoidAsync("console.error", $"Error: {ex.Message}");
-        }
-        finally
-        {
-            isLoading = false;
-            StateHasChanged();
-        }
-
-        await socialTask;
-    }
-
-    /// <summary>
-    /// Loads Reddit/social sentiment aggregated by Eulerpool (markets.social_sentiment) through
-    /// achest: mention volume, bullish/bearish split, sentiment score and trending rank.
-    /// </summary>
-    private async Task LoadRedditSocialSentimentAsync()
-    {
-        if (string.IsNullOrWhiteSpace(redditSymbol))
-        {
-            return;
-        }
-
-        isLoadingRedditSocial = true;
-        redditSocialSentiment = null;
-        StateHasChanged();
-
-        try
-        {
-            var response = await Http.GetAsync($"api/sentiment/reddit-social/{Uri.EscapeDataString(redditSymbol.Trim())}?days=30");
-            if (response.IsSuccessStatusCode)
-            {
-                redditSocialSentiment = await response.Content.ReadFromJsonAsync<dynamic>();
-            }
-        }
-        catch (Exception ex)
-        {
-            await JS.InvokeVoidAsync("console.error", $"Error: {ex.Message}");
-        }
-        finally
-        {
-            isLoadingRedditSocial = false;
-            StateHasChanged();
-        }
-    }
-
-    private async Task ClearStoredRedditPosts()
-    {
-        if (string.IsNullOrWhiteSpace(redditSymbol) || isClearingRedditArchive)
-        {
-            return;
-        }
-
-        isClearingRedditArchive = true;
-        StateHasChanged();
-
-        try
-        {
-            var response = await Http.DeleteAsync($"api/sentiment/reddit/{Uri.EscapeDataString(redditSymbol.Trim())}/stored");
-            if (response.IsSuccessStatusCode)
-            {
-                redditSentiment = null;
-            }
-        }
-        catch (Exception ex)
-        {
-            await JS.InvokeVoidAsync("console.error", $"Error: {ex.Message}");
-        }
-        finally
-        {
-            isClearingRedditArchive = false;
-            StateHasChanged();
-        }
-    }
-
-    private async Task GetTrendingSymbols()
-    {
-        isLoading = true;
-        trendingSymbols = null;
-        StateHasChanged();
-
-        try
-        {
-            var response = await Http.GetAsync("api/sentiment/reddit/trending?limit=20");
-            if (response.IsSuccessStatusCode)
-            {
-                var result = await response.Content.ReadFromJsonAsync<dynamic>();
-                trendingSymbols = result?.trending != null ? ((IEnumerable<dynamic>)result.trending).ToList() : new List<dynamic>();
-            }
-        }
-        catch (Exception ex)
-        {
-            await JS.InvokeVoidAsync("console.error", $"Error: {ex.Message}");
-        }
-        finally
-        {
-            isLoading = false;
-            StateHasChanged();
-        }
-    }
-
     private async Task CompareSentiment()
     {
         if (string.IsNullOrWhiteSpace(compareSymbols)) return;
@@ -1818,7 +1139,7 @@
         {
             var symbols = compareSymbols.Split(',').Select(s => s.Trim()).Where(s => !string.IsNullOrEmpty(s));
             var queryString = string.Join("&", symbols.Select(s => $"symbols={s}"));
-            
+
             var response = await Http.GetAsync($"api/sentiment/compare?{queryString}");
             if (response.IsSuccessStatusCode)
             {
@@ -1898,14 +1219,14 @@
             _ => "neutral"
         };
     }
-    
+
     private bool HasProperty(dynamic obj, string propertyName)
     {
         try
         {
             if (obj is System.Text.Json.JsonElement jsonElement)
             {
-                return jsonElement.ValueKind == System.Text.Json.JsonValueKind.Object && 
+                return jsonElement.ValueKind == System.Text.Json.JsonValueKind.Object &&
                        jsonElement.TryGetProperty(propertyName, out _);
             }
             return false;
@@ -1915,7 +1236,7 @@
             return false;
         }
     }
-    
+
     private string GetStringProperty(System.Text.Json.JsonElement element, string propertyName)
     {
         try
@@ -1931,7 +1252,7 @@
             return "";
         }
     }
-    
+
     private double GetDoubleProperty(System.Text.Json.JsonElement element, string propertyName)
     {
         try
@@ -1947,7 +1268,7 @@
             return 0;
         }
     }
-    
+
     private int GetIntProperty(System.Text.Json.JsonElement element, string propertyName)
     {
         try
@@ -1963,7 +1284,7 @@
             return 0;
         }
     }
-    
+
     private bool GetBoolProperty(System.Text.Json.JsonElement element, string propertyName)
     {
         try
@@ -1985,7 +1306,7 @@
             return false;
         }
     }
-    
+
     private int GetArrayLength(System.Text.Json.JsonElement element, string propertyName)
     {
         try
@@ -2001,12 +1322,12 @@
             return 0;
         }
     }
-    
+
     private double GetObjectDoubleProperty(System.Text.Json.JsonElement element, string objectName, string propertyName)
     {
         try
         {
-            if (element.TryGetProperty(objectName, out var obj) && 
+            if (element.TryGetProperty(objectName, out var obj) &&
                 obj.ValueKind == System.Text.Json.JsonValueKind.Object &&
                 obj.TryGetProperty(propertyName, out var prop))
             {
@@ -2019,12 +1340,12 @@
             return 0;
         }
     }
-    
+
     private string GetNestedStringProperty(System.Text.Json.JsonElement element, string objectName, string propertyName)
     {
         try
         {
-            if (element.TryGetProperty(objectName, out var obj) && 
+            if (element.TryGetProperty(objectName, out var obj) &&
                 obj.ValueKind == System.Text.Json.JsonValueKind.Object &&
                 obj.TryGetProperty(propertyName, out var prop))
             {
@@ -2037,12 +1358,12 @@
             return "";
         }
     }
-    
+
     private double GetNestedDoubleProperty(System.Text.Json.JsonElement element, string objectName, string propertyName)
     {
         try
         {
-            if (element.TryGetProperty(objectName, out var obj) && 
+            if (element.TryGetProperty(objectName, out var obj) &&
                 obj.ValueKind == System.Text.Json.JsonValueKind.Object &&
                 obj.TryGetProperty(propertyName, out var prop))
             {

@@ -12,6 +12,7 @@ websockets
 psutil
 pandas-datareader
 yfinance
+yt-dlp
 investiny
 investipy
 newsapi-python

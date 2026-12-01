@@ -26,7 +26,6 @@ namespace QuantResearchAgent.Services
         private readonly TechnicalAnalysisService _technicalAnalysisService;
         private readonly ComprehensiveStockAnalysisAgent _comprehensiveAnalysisAgent;
         private readonly NewsSentimentAnalysisService _newsSentimentService;
-        private readonly RedditScrapingService _redditScrapingService;
         
         // News Services
         private readonly YFinanceNewsService _yfinanceNewsService;
@@ -96,7 +95,6 @@ namespace QuantResearchAgent.Services
             TechnicalAnalysisService technicalAnalysisService,
             ComprehensiveStockAnalysisAgent comprehensiveAnalysisAgent,
             NewsSentimentAnalysisService newsSentimentService,
-            RedditScrapingService redditScrapingService,
             YFinanceNewsService yfinanceNewsService,
             FinvizNewsService finvizNewsService,
             PortfolioOptimizationService portfolioOptimizationService,
@@ -156,7 +154,6 @@ namespace QuantResearchAgent.Services
             _technicalAnalysisService = technicalAnalysisService;
             _comprehensiveAnalysisAgent = comprehensiveAnalysisAgent;
             _newsSentimentService = newsSentimentService;
-            _redditScrapingService = redditScrapingService;
             _yfinanceNewsService = yfinanceNewsService;
             _finvizNewsService = finvizNewsService;
             _portfolioOptimizationService = portfolioOptimizationService;
@@ -322,8 +319,6 @@ Available tools (can be used individually or in combination):
 - live-news: Get live financial news
 - sentiment-analysis: AI-powered sentiment analysis for specific stock
 - market-sentiment: AI-powered overall market sentiment analysis
-- reddit-sentiment: Reddit sentiment analysis for symbol
-- reddit-scrape: Scrape Reddit posts from subreddit
 - optimize-portfolio: Portfolio optimization
 - extract-web-data: Extract structured data from web pages
 - generate-report: Generate comprehensive reports
@@ -384,12 +379,6 @@ Examples that REQUIRE web search:
 
 For video content requests without specific URLs, use web-search FIRST to find the content, then analyze if URLs are found.
 
-For Reddit strategy analysis requests:
-- Use 'reddit-scrape' to find posts about strategies
-- The reddit-scrape tool will automatically analyze any videos found in those posts
-- This provides deep strategy breakdowns from video content
-- Include 'web-search' for additional context if needed
-
 User request: ""{userInput}""
 
 Conversation history:
@@ -407,7 +396,6 @@ Return your analysis in this JSON format:
         ""includeSentiment"": true/false,
         ""days"": 100,
         ""maxResults"": 10,
-        ""subreddit"": ""quant|algotrading|investing"",
         ""query"": ""strategy search terms"",
         ""limit"": 10
     }}
@@ -521,13 +509,6 @@ Return your analysis in this JSON format:
                     
                     case "market_sentiment":
                         return await ExecuteMarketSentimentAsync();
-                    
-                    // Social Media & Reddit
-                    case "reddit_sentiment":
-                        return await ExecuteRedditSentimentAsync(symbols);
-                    
-                    case "reddit_scrape":
-                        return await ExecuteRedditScrapeWithAnalysisAsync(parameters);
                     
                     case "social_media":
                     case "scrape_social_media":
@@ -704,7 +685,7 @@ Return your analysis in this JSON format:
                         { 
                             ToolName = tool, 
                             Success = false, 
-                            ErrorMessage = $"Tool '{tool}' is not recognized. Try using: market-data, technical-analysis, fundamental-analysis, sentiment-analysis, reddit-sentiment, or portfolio-analysis" 
+                            ErrorMessage = $"Tool '{tool}' is not recognized. Try using: market-data, technical-analysis, fundamental-analysis, sentiment-analysis, or portfolio-analysis" 
                         };
                 }
             }
@@ -820,31 +801,6 @@ Return your analysis in this JSON format:
             };
         }
 
-        private async Task<ToolResult> ExecuteRedditSentimentAsync(string[] symbols)
-        {
-            var results = new List<object>();
-            
-            foreach (var symbol in symbols.Take(2))
-            {
-                try
-                {
-                    var sentiment = await _redditScrapingService.AnalyzeSubredditSentimentAsync("investing", symbol);
-                    results.Add(new { Symbol = symbol, RedditSentiment = sentiment });
-                }
-                catch (Exception ex)
-                {
-                    results.Add(new { Symbol = symbol, Error = ex.Message });
-                }
-            }
-            
-            return new ToolResult 
-            { 
-                ToolName = "reddit_sentiment", 
-                Success = true, 
-                Data = results 
-            };
-        }
-
         private async Task<ToolResult> ExecuteSocialMediaAnalysisAsync(string[] symbols)
         {
             var results = new List<object>();
@@ -868,165 +824,6 @@ Return your analysis in this JSON format:
                 Success = true, 
                 Data = results 
             };
-        }
-
-        private async Task<ToolResult> ExecuteRedditScrapeWithAnalysisAsync(Dictionary<string, object> parameters)
-        {
-            try
-            {
-                // Get subreddit from parameters, default to quant-related subreddits
-                var subreddit = GetStringParameter(parameters, "subreddit", "quant");
-                var searchQuery = GetStringParameter(parameters, "query", "strategy");
-                var limit = GetIntParameter(parameters, "limit", 10);
-
-                _logger.LogInformation($"Scraping Reddit r/{subreddit} for strategies with query: {searchQuery}");
-
-                // Scrape Reddit posts
-                var posts = await _redditScrapingService.ScrapeSubredditAsync(subreddit, limit);
-                
-                if (posts.Count == 0)
-                {
-                    return new ToolResult 
-                    { 
-                        ToolName = "reddit-scrape", 
-                        Success = true, 
-                        Data = "No posts found in the specified subreddit."
-                    };
-                }
-
-                var analysisResults = new List<object>();
-                var videoAnalysisResults = new List<object>();
-
-                // Process posts and extract video URLs
-                foreach (var post in posts.Take(5)) // Analyze top 5 posts
-                {
-                    var postAnalysis = new
-                    {
-                        Title = post.Title,
-                        Author = post.Author,
-                        Score = post.Score,
-                        Comments = post.Comments,
-                        Content = post.Content,
-                        Url = post.Url,
-                        CreatedUtc = post.CreatedUtc
-                    };
-                    
-                    analysisResults.Add(postAnalysis);
-
-                    // Check if the post contains YouTube or video URLs
-                    if (ContainsVideoUrl(post.Url) || ContainsVideoUrl(post.Content))
-                    {
-                        var videoUrl = ExtractVideoUrl(post.Url) ?? ExtractVideoUrl(post.Content);
-                        if (!string.IsNullOrEmpty(videoUrl))
-                        {
-                            try
-                            {
-                                _logger.LogInformation($"Analyzing video from Reddit post: {videoUrl}");
-                                var videoAnalysis = await _youtubeAnalysisService.AnalyzeVideoAsync(videoUrl);
-                                videoAnalysisResults.Add(new 
-                                {
-                                    RedditPost = post.Title,
-                                    VideoUrl = videoUrl,
-                                    VideoAnalysis = videoAnalysis
-                                });
-                            }
-                            catch (Exception ex)
-                            {
-                                _logger.LogWarning(ex, $"Failed to analyze video: {videoUrl}");
-                                videoAnalysisResults.Add(new 
-                                {
-                                    RedditPost = post.Title,
-                                    VideoUrl = videoUrl,
-                                    Error = $"Video analysis failed: {ex.Message}"
-                                });
-                            }
-                        }
-                    }
-                }
-
-                var result = new
-                {
-                    Subreddit = subreddit,
-                    SearchQuery = searchQuery,
-                    PostsFound = posts.Count,
-                    RedditPosts = analysisResults,
-                    VideoAnalyses = videoAnalysisResults,
-                    Summary = GenerateRedditAnalysisSummary(posts, videoAnalysisResults.Count)
-                };
-
-                return new ToolResult 
-                { 
-                    ToolName = "reddit-scrape", 
-                    Success = true, 
-                    Data = result
-                };
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error in Reddit scrape with analysis");
-                return new ToolResult 
-                { 
-                    ToolName = "reddit-scrape", 
-                    Success = false, 
-                    ErrorMessage = $"Reddit analysis failed: {ex.Message}" 
-                };
-            }
-        }
-
-        private bool ContainsVideoUrl(string text)
-        {
-            if (string.IsNullOrEmpty(text)) return false;
-            
-            var videoPatterns = new[]
-            {
-                "youtube.com/watch",
-                "youtu.be/",
-                "vimeo.com/",
-                "twitch.tv/videos/",
-                "streamable.com/"
-            };
-            
-            return videoPatterns.Any(pattern => text.Contains(pattern, StringComparison.OrdinalIgnoreCase));
-        }
-
-        private string? ExtractVideoUrl(string text)
-        {
-            if (string.IsNullOrEmpty(text)) return null;
-            
-            // YouTube patterns
-            var youtubePatterns = new[]
-            {
-                @"(?:https?://)?(?:www\.)?(?:youtube\.com/watch\?v=|youtu\.be/)([a-zA-Z0-9_-]{11})",
-                @"(?:https?://)?(?:www\.)?youtube\.com/embed/([a-zA-Z0-9_-]{11})"
-            };
-            
-            foreach (var pattern in youtubePatterns)
-            {
-                var match = System.Text.RegularExpressions.Regex.Match(text, pattern);
-                if (match.Success)
-                {
-                    return $"https://www.youtube.com/watch?v={match.Groups[1].Value}";
-                }
-            }
-            
-            // Direct URL patterns
-            var urlPattern = @"https?://[^\s]+";
-            var urlMatch = System.Text.RegularExpressions.Regex.Match(text, urlPattern);
-            if (urlMatch.Success && ContainsVideoUrl(urlMatch.Value))
-            {
-                return urlMatch.Value;
-            }
-            
-            return null;
-        }
-
-        private string GenerateRedditAnalysisSummary(List<RedditPost> posts, int videoAnalysisCount)
-        {
-            var summary = new StringBuilder();
-            summary.AppendLine($"Analyzed {posts.Count} Reddit posts");
-            summary.AppendLine($"Found and analyzed {videoAnalysisCount} videos with strategy content");
-            summary.AppendLine("Key findings include detailed strategy breakdowns from video content");
-            return summary.ToString();
         }
 
         private async Task<ToolResult> ExecuteLiveNewsAsync(string[] symbols)
@@ -1189,32 +986,63 @@ Return your analysis in this JSON format:
             {
                 var topic = GetStringParameter(parameters, "topic", "financial markets");
                 var maxResults = GetIntParameter(parameters, "maxResults", 5);
-                
-                // Placeholder for research functionality
-                return new ToolResult 
-                { 
-                    ToolName = "research", 
-                    Success = true, 
-                    Data = new { 
-                        Topic = topic, 
-                        MaxResults = maxResults,
-                        Message = "Research functionality available via dedicated research commands",
-                        Suggestion = "Use 'research-papers', 'research-synthesis', or 'quick-research' commands directly"
+                var paperUrl = GetStringParameter(parameters, "paperUrl", "");
+
+                _logger.LogInformation("Executing research for topic: {Topic}, PaperUrl: {PaperUrl}", topic, paperUrl);
+
+                // If a specific paper URL is provided, analyze that paper directly
+                if (!string.IsNullOrWhiteSpace(paperUrl))
+                {
+                    var paperTitle = GetStringParameter(parameters, "paperTitle", "Research Paper");
+                    var insights = await _academicResearchService.GetQuickInsightsAsync(paperUrl, paperTitle);
+
+                    return new ToolResult
+                    {
+                        ToolName = "analyze_paper",
+                        Success = true,
+                        Data = new
+                        {
+                            PaperUrl = paperUrl,
+                            PaperTitle = paperTitle,
+                            Insights = insights
+                        }
+                    };
+                }
+
+                // Otherwise, generate a literature review with real synthesis from academic papers
+                var literatureReview = await _academicResearchService.GenerateLiteratureReviewAsync(topic, maxResults);
+
+                return new ToolResult
+                {
+                    ToolName = "research_synthesis",
+                    Success = true,
+                    Data = new
+                    {
+                        Topic = literatureReview.Topic,
+                        TotalPapersAnalyzed = literatureReview.TotalPapersAnalyzed,
+                        Synthesis = literatureReview.Synthesis,
+                        PaperAnalyses = literatureReview.PaperAnalyses.Select(p => new
+                        {
+                            Title = p.PaperTitle,
+                            KeyFindings = p.KeyFindings
+                        }).ToList(),
+                        ReviewDate = literatureReview.ReviewDate
                     }
                 };
             }
             catch (Exception ex)
             {
-                return new ToolResult 
-                { 
-                    ToolName = "research", 
-                    Success = false, 
-                    ErrorMessage = ex.Message 
+                _logger.LogError(ex, "Research execution failed for topic: {Topic}", GetStringParameter(parameters, "topic", "unknown"));
+                return new ToolResult
+                {
+                    ToolName = "research",
+                    Success = false,
+                    ErrorMessage = ex.Message
                 };
             }
         }
 
-        private async Task<ToolResult> ExecuteVideoAnalysisAsync(Dictionary<string, object> parameters)
+private async Task<ToolResult> ExecuteVideoAnalysisAsync(Dictionary<string, object> parameters)
         {
             try
             {

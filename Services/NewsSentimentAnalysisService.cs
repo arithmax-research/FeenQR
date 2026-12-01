@@ -19,7 +19,6 @@ namespace QuantResearchAgent.Services
         private readonly OpenAIService _openAIService;
         private readonly YFinanceNewsService _yfinanceNewsService;
         private readonly FinvizNewsService _finvizNewsService;
-        private readonly RedditScrapingService _redditScrapingService;
         private readonly GoogleWebSearchPlugin _googleSearchPlugin;
         private readonly INewsPipelineService _newsPipelineService;
         private readonly HttpClient _httpClient;
@@ -38,7 +37,6 @@ namespace QuantResearchAgent.Services
             OpenAIService openAIService,
             YFinanceNewsService yfinanceNewsService,
             FinvizNewsService finvizNewsService,
-            RedditScrapingService redditScrapingService,
             GoogleWebSearchPlugin googleSearchPlugin,
             INewsPipelineService newsPipelineService,
             HttpClient httpClient,
@@ -51,7 +49,6 @@ namespace QuantResearchAgent.Services
             _openAIService = openAIService;
             _yfinanceNewsService = yfinanceNewsService;
             _finvizNewsService = finvizNewsService;
-            _redditScrapingService = redditScrapingService;
             _googleSearchPlugin = googleSearchPlugin;
             _newsPipelineService = newsPipelineService;
             _httpClient = httpClient;
@@ -123,36 +120,6 @@ namespace QuantResearchAgent.Services
                     }
                 });
 
-                var redditTask = Task.Run(async () =>
-                {
-                    try
-                    {
-                        var redditPosts = await _redditScrapingService.ScrapeSubredditAsync("wallstreetbets", newsLimit);
-                        var symbolPosts = redditPosts.Where(p => 
-                            p.Title.Contains(symbol, StringComparison.OrdinalIgnoreCase) ||
-                            p.Content.Contains(symbol, StringComparison.OrdinalIgnoreCase))
-                            .Take(newsLimit / 2);
-                        
-                        var items = symbolPosts.Select(rp => new NewsItem
-                        {
-                            Title = rp.Title,
-                            Summary = rp.Content.Length > 200 ? rp.Content.Substring(0, 200) + "..." : rp.Content,
-                            Publisher = $"u/{rp.Author}",
-                            PublishedDate = rp.CreatedUtc,
-                            Link = rp.Url,
-                            Source = "Reddit"
-                        }).ToList();
-                        _logger.LogInformation($"Retrieved {items.Count} relevant posts from Reddit");
-                        return items;
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogWarning(ex, $"Failed to get Reddit posts for {symbol}");
-                        return new List<NewsItem>();
-                    }
-                });
-
-                // Yahoo Finance news
                 var yahooTask = Task.Run(async () =>
                 {
                     try
@@ -221,11 +188,10 @@ namespace QuantResearchAgent.Services
                 });
 
                 // Wait for all sources to complete in parallel
-                await Task.WhenAll(googleTask, finvizTask, redditTask, yahooTask, marketWatchTask);
+                await Task.WhenAll(googleTask, finvizTask, yahooTask, marketWatchTask);
                 
                 allNews.AddRange(googleTask.Result);
                 allNews.AddRange(finvizTask.Result);
-                allNews.AddRange(redditTask.Result);
                 allNews.AddRange(yahooTask.Result);
                 allNews.AddRange(marketWatchTask.Result);
 
@@ -621,35 +587,6 @@ namespace QuantResearchAgent.Services
                 }
             });
 
-            var redditTask = Task.Run(async () =>
-            {
-                try
-                {
-                    var redditPosts = await _redditScrapingService.ScrapeSubredditAsync("wallstreetbets", perSourceLimit);
-                    var symbolPosts = redditPosts.Where(p => 
-                        p.Title.Contains(symbol, StringComparison.OrdinalIgnoreCase) ||
-                        p.Content.Contains(symbol, StringComparison.OrdinalIgnoreCase))
-                        .Take(perSourceLimit);
-                    
-                    var items = symbolPosts.Select(rp => new NewsItem
-                    {
-                        Title = rp.Title,
-                        Summary = rp.Content.Length > 200 ? rp.Content.Substring(0, 200) + "..." : rp.Content,
-                        Publisher = $"u/{rp.Author}",
-                        PublishedDate = rp.CreatedUtc,
-                        Link = rp.Url,
-                        Source = "Reddit"
-                    }).ToList();
-                    _logger.LogInformation($"Retrieved {items.Count} relevant posts from Reddit");
-                    return items;
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, $"Failed to get Reddit posts for {symbol}");
-                    return new List<NewsItem>();
-                }
-            });
-
             var yahooTask = Task.Run(async () =>
             {
                 try
@@ -716,14 +653,13 @@ namespace QuantResearchAgent.Services
             });
 
             // Wait for core sources to complete in parallel
-            await Task.WhenAll(googleTask, finvizTask, redditTask, yahooTask, marketWatchTask);
+            await Task.WhenAll(googleTask, finvizTask, yahooTask, marketWatchTask);
 
             // Log results from each source
-            _logger.LogInformation($"Source results - Google: {googleTask.Result.Count}, Finviz: {finvizTask.Result.Count}, Reddit: {redditTask.Result.Count}, Yahoo: {yahooTask.Result.Count}, MarketWatch: {marketWatchTask.Result.Count}");
+            _logger.LogInformation($"Source results - Google: {googleTask.Result.Count}, Finviz: {finvizTask.Result.Count}, Yahoo: {yahooTask.Result.Count}, MarketWatch: {marketWatchTask.Result.Count}");
 
             allNews.AddRange(googleTask.Result);
             allNews.AddRange(finvizTask.Result);
-            allNews.AddRange(redditTask.Result);
             allNews.AddRange(yahooTask.Result);
             allNews.AddRange(marketWatchTask.Result);
 

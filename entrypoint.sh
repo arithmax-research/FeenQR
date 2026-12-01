@@ -12,6 +12,14 @@ if [ ! -f /usr/bin/python3 ]; then
     echo "Warning: Failed to install Python/yt-dlp. Video analysis may not work."
 fi
 
+# Install Python packages required by news_pipeline.py (yfinance, etc.)
+if command -v pip3 >/dev/null 2>&1; then
+    pip3 install --no-cache-dir --break-system-packages \
+        yfinance beautifulsoup4 lxml newspaper3k numpy requests python-dotenv \
+        > /dev/null 2>&1 || \
+        echo "Warning: Failed to install Python packages for news pipeline. Sentiment may fall back to neutral."
+fi
+
 # ── Optional OpenVPN tunnel ──────────────────────────────────────────────────
 # Enabled with VPN_ENABLED=true. The profile is mounted at /app/vpn (or set
 # VPN_CONFIG to an explicit .ovpn path).

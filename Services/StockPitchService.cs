@@ -35,7 +35,7 @@ namespace QuantResearchAgent.Services
         private readonly LLMRouterService _llmService;
         private readonly ILogger<StockPitchService> _logger;
         private readonly YFinanceNewsService _newsService;
-        private readonly FinancialModelingPrepService _fmpService;
+        private readonly AchestService _achestService;
         private readonly AlphaVantageService _alphaVantageService;
         private readonly TechnicalAnalysisService _technicalAnalysisService;
 
@@ -48,7 +48,7 @@ namespace QuantResearchAgent.Services
             LLMRouterService llmService,
             ILogger<StockPitchService> logger,
             YFinanceNewsService newsService,
-            FinancialModelingPrepService fmpService,
+            AchestService achestService,
             AlphaVantageService alphaVantageService,
             TechnicalAnalysisService technicalAnalysisService)
         {
@@ -60,7 +60,7 @@ namespace QuantResearchAgent.Services
             _llmService = llmService;
             _logger = logger;
             _newsService = newsService;
-            _fmpService = fmpService;
+            _achestService = achestService;
             _alphaVantageService = alphaVantageService;
             _technicalAnalysisService = technicalAnalysisService;
         }

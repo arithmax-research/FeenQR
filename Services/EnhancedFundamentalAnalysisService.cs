@@ -11,7 +11,7 @@ namespace QuantResearchAgent.Services;
 /// <summary>
 /// Enhanced Fundamental Analysis service that combines data from multiple free sources
 /// Provides comprehensive fundamental analysis with integrated data sources
-/// Fallback order: FMP -> Alpha Vantage -> Yahoo Finance -> Alpaca
+/// Primary source: Arithmax Chest (achest). Fallback: FMP -> Alpha Vantage -> Yahoo Finance -> Alpaca
 /// </summary>
 public class EnhancedFundamentalAnalysisService
 {
@@ -21,7 +21,7 @@ public class EnhancedFundamentalAnalysisService
     private readonly TiingoService _tiingoService;
     private readonly YFinanceApiService _yfinanceService;
     private readonly AlpacaService _alpacaService;
-    private readonly AchestService? _achestService;
+    private readonly AchestService _achestService;
     private readonly ILogger<EnhancedFundamentalAnalysisService> _logger;
     private readonly LLMRouterService _llmService;
 
@@ -34,7 +34,7 @@ public class EnhancedFundamentalAnalysisService
         AlpacaService alpacaService,
         ILogger<EnhancedFundamentalAnalysisService> logger,
         LLMRouterService llmService,
-        AchestService? achestService = null)
+        AchestService achestService)
     {
         _alphaVantageService = alphaVantageService;
         _fmpService = fmpService;
@@ -58,7 +58,7 @@ public class EnhancedFundamentalAnalysisService
 
     /// <summary>
     /// Get comprehensive company overview combining multiple data sources
-    /// Fallback order: FMP -> Finnhub -> Tiingo -> Alpha Vantage -> Yahoo Finance -> Alpaca
+    /// Primary: Achest -> FMP -> Finnhub -> Tiingo -> Alpha Vantage -> Yahoo Finance -> Alpaca
     /// </summary>
     public async Task<EnhancedCompanyOverview> GetComprehensiveCompanyOverviewAsync(string symbol)
     {
@@ -74,7 +74,7 @@ public class EnhancedFundamentalAnalysisService
             var alphaVantageOverviewTask = _alphaVantageService.GetCompanyOverviewAsync(symbol);
             var yfinanceTask = _yfinanceService.GetFundamentalsAsync(symbol);
             var alpacaMarketDataTask = _alpacaService.GetMarketDataAsync(symbol);
-            var betaTask = _achestService != null ? _achestService.GetBetaAsync(symbol) : Task.FromResult<double?>(null);
+            var betaTask = _achestService.GetBetaAsync(symbol);
 
             await Task.WhenAll(fmpProfileTask, fmpKeyMetricsTask, fmpRatiosTask, fmpQuoteTask, finnhubMetricsTask, tiingoMetadataTask, alphaVantageOverviewTask, yfinanceTask, alpacaMarketDataTask, betaTask);
 
@@ -251,8 +251,8 @@ public class EnhancedFundamentalAnalysisService
             var alphaVantageTask = _alphaVantageService.GetCompanyOverviewAsync(symbol);
             var yfinanceTask = _yfinanceService.GetFundamentalsAsync(symbol);
             // Analyst-sourced valuation inputs from achest.
-            var fairValueTask = _achestService != null ? _achestService.GetFairValueAsync(symbol) : Task.FromResult<AchestFairValue?>(null);
-            var priceTargetTask = _achestService != null ? _achestService.GetPriceTargetAsync(symbol) : Task.FromResult<AchestPriceTarget?>(null);
+            var fairValueTask = _achestService.GetFairValueAsync(symbol);
+            var priceTargetTask = _achestService.GetPriceTargetAsync(symbol);
 
             await Task.WhenAll(fmpQuoteTask, fmpMetricsTask, fmpRatiosTask, fmpProfileTask, alphaVantageTask, yfinanceTask, fairValueTask, priceTargetTask);
 
@@ -552,9 +552,9 @@ public class EnhancedFundamentalAnalysisService
             var financialsTask = GetComprehensiveFinancialStatementsAsync(symbol);
             var estimatesTask = _fmpService.GetAnalystEstimatesAsync(symbol, 4);
             // Real analyst consensus / price targets / grades from achest.
-            var consensusTask = _achestService != null ? _achestService.GetAnalystConsensusAsync(symbol) : Task.FromResult<AchestAnalystConsensus?>(null);
-            var targetTask = _achestService != null ? _achestService.GetPriceTargetAsync(symbol) : Task.FromResult<AchestPriceTarget?>(null);
-            var gradesTask = _achestService != null ? _achestService.GetAnalystGradesAsync(symbol, 25) : Task.FromResult(new List<AchestAnalystGrade>());
+            var consensusTask = _achestService.GetAnalystConsensusAsync(symbol);
+            var targetTask = _achestService.GetPriceTargetAsync(symbol);
+            var gradesTask = _achestService.GetAnalystGradesAsync(symbol, 25);
 
             await Task.WhenAll(overviewTask, valuationTask, financialsTask, estimatesTask, consensusTask, targetTask, gradesTask);
 

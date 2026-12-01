@@ -21,7 +21,6 @@ public class SocialMediaScrapingService
         _httpClient = httpClient;
         _kernel = kernel;
         
-        // Browser-like User-Agent to avoid Reddit blocks
         _httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", 
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
     }
@@ -204,9 +203,6 @@ public class SocialMediaScrapingService
                 case SocialMediaPlatform.Twitter:
                     posts = await ScrapeTwitterPosts(symbol, daysBack);
                     break;
-                case SocialMediaPlatform.Reddit:
-                    posts = await ScrapeRedditPosts(symbol, daysBack);
-                    break;
                 case SocialMediaPlatform.StockTwits:
                     posts = await ScrapeStockTwitsPosts(symbol, daysBack);
                     break;
@@ -231,132 +227,8 @@ public class SocialMediaScrapingService
 
     private async Task<List<SocialMediaPost>> ScrapeTwitterPosts(string symbol, double daysBack)
     {
-        // Note: Twitter API requires authentication and has rate limits
-        // This is a simplified implementation
-        
-        var posts = new List<SocialMediaPost>();
-        
-        try
-        {
-            // Use Reddit API (free alternative to Twitter)
-            // Reddit API doesn't require authentication for read-only access
-            _httpClient.DefaultRequestHeaders.Clear();
-            _httpClient.DefaultRequestHeaders.Add("User-Agent", "QuantResearchAgent/1.0");
-            
-            var subreddits = new[] { "wallstreetbets", "stocks", "investing", "StockMarket", "options" };
-            var allPosts = new List<SocialMediaPost>();
-            
-            foreach (var subreddit in subreddits.Take(2)) // Limit to 2 subreddits to avoid rate limits
-            {
-                try
-                {
-                    // Use public Reddit JSON endpoint with browser User-Agent
-                    var url = $"https://www.reddit.com/r/{subreddit}/search.json?q={symbol}&restrict_sr=1&sort=new&limit=50&raw_json=1";
-                    var response = await _httpClient.GetStringAsync(url);
-                    var redditData = JsonSerializer.Deserialize<JsonElement>(response);
-                    
-                    if (redditData.TryGetProperty("data", out var data) &&
-                        data.TryGetProperty("children", out var children))
-                    {
-                        foreach (var child in children.EnumerateArray())
-                        {
-                            if (!child.TryGetProperty("data", out var postData)) continue;
-                            
-                            var title = postData.TryGetProperty("title", out var t) ? t.GetString() : "";
-                            var selftext = postData.TryGetProperty("selftext", out var st) ? st.GetString() : "";
-                            var content = !string.IsNullOrEmpty(selftext) ? $"{title}\n{selftext}" : title;
-                            
-                            allPosts.Add(new SocialMediaPost
-                            {
-                                Id = postData.TryGetProperty("id", out var id) ? id.GetString() : Guid.NewGuid().ToString(),
-                                Content = content ?? string.Empty,
-                                Author = new SocialMediaAuthor
-                                {
-                                    Username = postData.TryGetProperty("author", out var author) ? author.GetString() : "unknown",
-                                    FollowerCount = 0 // Reddit doesn't expose follower counts via public API
-                                },
-                                CreatedAt = postData.TryGetProperty("created_utc", out var created) ? 
-                                    DateTimeOffset.FromUnixTimeSeconds((long)created.GetDouble()).DateTime : DateTime.UtcNow,
-                                Likes = postData.TryGetProperty("ups", out var ups) ? ups.GetInt32() : 0,
-                                Retweets = 0, // Reddit doesn't have retweets
-                                Comments = postData.TryGetProperty("num_comments", out var nc) ? nc.GetInt32() : 0,
-                                Platform = SocialMediaPlatform.Reddit,
-                                Hashtags = ExtractHashtags(content ?? ""),
-                                Mentions = ExtractMentions(content ?? "")
-                            });
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Failed to fetch from r/{Subreddit}", subreddit);
-                }
-            }
-            
-            posts.AddRange(allPosts.Take(100));
-            
-            if (!posts.Any())
-            {
-                throw new InvalidOperationException($"No Reddit posts found for {symbol}. Reddit API may be rate limited.");
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to scrape Reddit posts for {Symbol} via real API", symbol);
-            throw new InvalidOperationException($"Reddit API call failed: {ex.Message}. Reddit may be rate limiting requests.", ex);
-        }
-        
-        return posts;
-    }
-
-    private async Task<List<SocialMediaPost>> ScrapeRedditPosts(string symbol, double daysBack)
-    {
-        var posts = new List<SocialMediaPost>();
-        
-        try
-        {
-            // Reddit JSON API endpoints
-            var subreddits = new[] { "wallstreetbets", "investing", "stocks", "SecurityAnalysis" };
-            
-            foreach (var subreddit in subreddits)
-            {
-                var url = $"https://www.reddit.com/r/{subreddit}/search.json?q={symbol}&sort=new&t=week&raw_json=1";
-                
-                try
-                {
-                    var response = await _httpClient.GetStringAsync(url);
-                    var redditData = JsonSerializer.Deserialize<JsonElement>(response);
-                    
-                    if (redditData.TryGetProperty("data", out var data) && 
-                        data.TryGetProperty("children", out var children))
-                    {
-                        foreach (var child in children.EnumerateArray())
-                        {
-                            if (child.TryGetProperty("data", out var postData))
-                            {
-                                var post = ParseRedditPost(postData, subreddit);
-                                if (post != null && post.Content.Contains(symbol, StringComparison.OrdinalIgnoreCase))
-                                {
-                                    posts.Add(post);
-                                }
-                            }
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning("Failed to scrape r/{Subreddit}: {Error}", subreddit, ex.Message);
-                }
-                
-                await Task.Delay(1000); // Rate limiting
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to scrape Reddit posts for {Symbol}", symbol);
-        }
-        
-        return posts;
+        // Twitter API requires authentication and is not available without credentials
+        return new List<SocialMediaPost>();
     }
 
     private async Task<List<SocialMediaPost>> ScrapeStockTwitsPosts(string symbol, double daysBack)
@@ -403,34 +275,6 @@ public class SocialMediaScrapingService
         // LinkedIn has strict anti-scraping measures
         // This would require LinkedIn API access
         return new List<SocialMediaPost>();
-    }
-
-    private SocialMediaPost? ParseRedditPost(JsonElement postData, string subreddit)
-    {
-        try
-        {
-            return new SocialMediaPost
-            {
-                Id = postData.GetProperty("id").GetString() ?? "",
-                Content = postData.GetProperty("title").GetString() + " " + 
-                         postData.GetProperty("selftext").GetString(),
-                Author = new SocialMediaAuthor
-                {
-                    Username = postData.GetProperty("author").GetString() ?? "",
-                    FollowerCount = 0
-                },
-                CreatedAt = DateTimeOffset.FromUnixTimeSeconds(
-                    (long)postData.GetProperty("created_utc").GetDouble()).DateTime,
-                Likes = postData.GetProperty("ups").GetInt32(),
-                Comments = postData.GetProperty("num_comments").GetInt32(),
-                Platform = SocialMediaPlatform.Reddit,
-                Url = "https://reddit.com" + postData.GetProperty("permalink").GetString()
-            };
-        }
-        catch
-        {
-            return null;
-        }
     }
 
     private SocialMediaPost? ParseStockTwitsPost(JsonElement message)
@@ -700,7 +544,6 @@ Provide 3-5 key insights about social media sentiment and its potential impact o
         platform switch
         {
             SocialMediaPlatform.Twitter => post.Retweets * 50 + post.Author.FollowerCount,
-            SocialMediaPlatform.Reddit => post.Likes * 10,
             SocialMediaPlatform.StockTwits => post.Likes * 20 + post.Author.FollowerCount,
             _ => post.Likes * 5
         };
@@ -873,7 +716,6 @@ public class InfluencerAnalysis
 public enum SocialMediaPlatform
 {
     Twitter,
-    Reddit,
     StockTwits,
     Discord,
     LinkedIn,

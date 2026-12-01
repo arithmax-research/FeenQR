@@ -4,7 +4,6 @@ using Microsoft.SemanticKernel;
 using QuantResearchAgent.Core;
 using QuantResearchAgent.Services;
 using QuantResearchAgent.Plugins;
-using RestSharp;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -22,7 +21,6 @@ public class MarketSentimentAgentService
     private readonly IWebSearchPlugin _webSearchPlugin;
     private readonly TechnicalAnalysisService _technicalAnalysisService;
     private readonly SocialMediaScrapingService _socialMediaService;
-    private readonly RestClient _redditClient;
     private readonly List<SentimentAnalysis> _sentimentHistory = new();
 
     public MarketSentimentAgentService(
@@ -41,7 +39,6 @@ public class MarketSentimentAgentService
         _newsScrapingService = newsScrapingService;
         _webSearchPlugin = webSearchPlugin;
         _technicalAnalysisService = technicalAnalysisService;
-        _redditClient = new RestClient("https://www.reddit.com");
     }
 
     public async Task<MarketSentimentReport> AnalyzeMarketSentimentAsync(
@@ -283,61 +280,27 @@ Instructions:
     {
         try
         {
-            // Use real social media scraping service instead of mock data
-            var socialData = await _socialMediaService.AnalyzeSocialMediaSentimentAsync(specificAsset, new List<SocialMediaPlatform> { SocialMediaPlatform.Reddit }, 7);
-            
-            if (socialData == null || socialData.PlatformAnalyses == null || !socialData.PlatformAnalyses.Any())
+            // Social media sentiment unavailable
+            return new SentimentData
             {
-                throw new InvalidOperationException($"No social media data available for {specificAsset}. Ensure social media APIs are configured.");
-            }
-            
-            var allPosts = socialData.PlatformAnalyses.SelectMany(pa => pa.Posts).ToList();
-            var socialMediaPosts = allPosts.Select(post => new SocialMediaPost
-            {
-                Platform = post.Platform.ToString(),
-                Content = post.Content ?? string.Empty,
-                EngagementScore = post.Likes + post.Comments + post.Retweets
-            }).ToList();
-            
-            var prompt = $@"
-Analyze sentiment from social media discussions about {assetClass} {specificAsset}:
-
-Recent Posts/Comments:
-{string.Join("\n", socialMediaPosts.Select(s => $"- {s.Platform}: {s.Content} (Engagement: {s.EngagementScore})"))}
-
-You must provide your analysis in this EXACT format:
-
-SENTIMENT_SCORE: [number between -1.0 and 1.0]
-CONFIDENCE: [number between 0.0 and 1.0]
-
-VIRAL_TRENDS: [trending topics or viral content]
-INFLUENCER_SENTIMENT: [sentiment from key influencers]
-VOLUME_ANALYSIS: [discussion volume trends]
-EMOTIONAL_INDICATORS: [fear, greed, FOMO, panic indicators]
-
-Instructions:
-- SENTIMENT_SCORE: -1.0 = very bearish, 0.0 = neutral, +1.0 = very bullish
-- CONFIDENCE: 0.0 = no confidence, 1.0 = very confident
-- Consider engagement levels and reach of posts
-- Weight high-engagement posts more heavily
-
-Example format:
-SENTIMENT_SCORE: 0.4
-CONFIDENCE: 0.75
-";
-
-            var result = await InvokePromptWithRetryAsync(prompt, "social media sentiment");
-            if (result != null)
-            {
-                return ParseSentimentResult(result.ToString(), "Social Media");
-            }
-
-            return BuildFallbackSocialSentiment(socialMediaPosts);
+                Source = "Social Media",
+                Score = 0,
+                Confidence = 0.2,
+                Label = "Neutral",
+                Analysis = "Social media sentiment unavailable; returned neutral fallback."
+            };
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to analyze social media sentiment, using heuristic fallback");
-            return BuildFallbackSocialSentiment(Array.Empty<SocialMediaPost>());
+            _logger.LogWarning(ex, "Failed to analyze social media sentiment");
+            return new SentimentData
+            {
+                Source = "Social Media",
+                Score = 0,
+                Confidence = 0.2,
+                Label = "Neutral",
+                Analysis = "Social media sentiment unavailable; returned neutral fallback."
+            };
         }
     }
 

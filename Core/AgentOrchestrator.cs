@@ -37,7 +37,6 @@ public class AgentOrchestrator
     private readonly TradingStrategyLibraryService _strategyLibraryService;
     private readonly AlpacaService _alpacaService;
     private readonly TechnicalAnalysisService _technicalAnalysisService;
-    private readonly RedditScrapingService _redditScrapingService;
     private readonly StrategyGeneratorService _strategyGeneratorService;
     private readonly TradingTemplateGeneratorAgent _tradingTemplateGeneratorAgent;
     private readonly StatisticalTestingService _statisticalTestingService;
@@ -92,7 +91,6 @@ public class AgentOrchestrator
         TradingStrategyLibraryService strategyLibraryService,
         AlpacaService alpacaService,
         TechnicalAnalysisService technicalAnalysisService,
-        RedditScrapingService redditScrapingService,
         StrategyGeneratorService strategyGeneratorService,
         TradingTemplateGeneratorAgent tradingTemplateGeneratorAgent,
         OptionsFlowService optionsFlowService,
@@ -141,7 +139,6 @@ public class AgentOrchestrator
         _strategyLibraryService = strategyLibraryService;
         _alpacaService = alpacaService;
         _technicalAnalysisService = technicalAnalysisService;
-        _redditScrapingService = redditScrapingService;
         _strategyGeneratorService = strategyGeneratorService;
         _tradingTemplateGeneratorAgent = tradingTemplateGeneratorAgent;
         _statisticalTestingService = statisticalTestingService ?? throw new ArgumentNullException(nameof(statisticalTestingService));
@@ -224,10 +221,6 @@ public class AgentOrchestrator
         kernel.Plugins.AddFromObject(new CompanyValuationPlugin(_companyValuationService));
         kernel.Plugins.AddFromObject(new HighFrequencyDataPlugin(_hfDataService));
         kernel.Plugins.AddFromObject(new TradingStrategyLibraryPlugin(_strategyLibraryService));
-        
-        // Register Reddit Finance Plugin for monitoring financial subreddits
-        var redditPluginLogger = Microsoft.Extensions.Logging.Abstractions.NullLogger<RedditFinancePlugin>.Instance;
-        kernel.Plugins.AddFromObject(new RedditFinancePlugin(_redditScrapingService, _strategyGeneratorService, redditPluginLogger), "RedditFinancePlugin");
         
         // Register General AI Plugin for analysis
         kernel.Plugins.AddFromObject(new GeneralAIPlugin(_kernel));
