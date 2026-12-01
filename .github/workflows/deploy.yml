@@ -75,7 +75,9 @@ jobs:
           fi
           APPSETTINGS_ARG=""
           if [ "$WITH_APPSETTINGS" = "true" ]; then
-            APPSETTINGS_ARG="--with-appsettings"
+            APPSETTINGS_ARG="--with--appsettings"
           fi
           chmod +x deploy-hetzner.sh
           ./deploy-hetzner.sh $MODE_ARG $APPSETTINGS_ARG
+
+         

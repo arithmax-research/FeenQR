@@ -1,5 +1,5 @@
 #!/bin/bash
-# Refresh YouTube cookies from browser and send to EC2
+# Refresh YouTube cookies from browser and send to hetzner EC2 instance.
 # Usage: ./refresh_youtube_cookies.sh [EC2_HOST]
 
 set -euo pipefail
