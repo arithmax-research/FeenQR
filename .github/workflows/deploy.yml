@@ -1,0 +1,81 @@
+name: Deploy to Hetzner
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Deploy mode'
+        type: choice
+        required: false
+        default: hotswap
+        options:
+          - hotswap
+          - rebuild
+      with_appsettings:
+        description: 'Also push appsettings.json'
+        type: boolean
+        required: false
+        default: false
+
+env:
+  DOTNET_VERSION: '10.0.x'
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Verify dotnet publish works
+        run: |
+          dotnet publish WebApp/Server/Server.csproj -c Release -o ./publish \
+            /p:UseAppHost=false /p:UseSharedCompilation=true
+        timeout-minutes: 20
+
+      - name: Configure SSH for Hetzner
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.HETZNER_SSH_KEY }}" > ~/.ssh/hetzner_deploy_key
+          chmod 600 ~/.ssh/hetzner_deploy_key
+          cat >> ~/.ssh/config <<EOF
+          Host hetzner-deploy
+            HostName ${{ secrets.HETZNER_SSH_HOST || '46.225.55.214' }}
+            User ${{ secrets.HETZNER_SSH_USER || 'root' }}
+            IdentityFile ~/.ssh/hetzner_deploy_key
+            StrictHostKeyChecking accept-new
+            BatchMode yes
+            ServerAliveInterval 30
+            ServerAliveCountMax 20
+            ConnectTimeout 15
+          EOF
+
+      - name: Deploy to Hetzner
+        env:
+          SSH_HOST: ${{ secrets.HETZNER_SSH_HOST || '46.225.55.214' }}
+          SSH_USER: ${{ secrets.HETZNER_SSH_USER || 'root' }}
+          SSH_KEY: ~/.ssh/hetzner_deploy_key
+          REMOTE_DIR: ${{ secrets.HETZNER_REMOTE_DIR || '/root/codechest/FeenQR' }}
+          CONTAINER: ${{ secrets.HETZNER_CONTAINER || 'feenqr-web' }}
+          DOMAIN: ${{ secrets.HETZNER_DOMAIN || 'feenqr.misango.me' }}
+          MODE_INPUT: ${{ github.event.inputs.mode || 'hotswap' }}
+          WITH_APPSETTINGS: ${{ github.event.inputs.with_appsettings || 'false' }}
+        run: |
+          MODE_ARG=""
+          if [ "$MODE_INPUT" = "rebuild" ]; then
+            MODE_ARG="--rebuild"
+          fi
+          APPSETTINGS_ARG=""
+          if [ "$WITH_APPSETTINGS" = "true" ]; then
+            APPSETTINGS_ARG="--with-appsettings"
+          fi
+          chmod +x deploy-hetzner.sh
+          ./deploy-hetzner.sh $MODE_ARG $APPSETTINGS_ARG
