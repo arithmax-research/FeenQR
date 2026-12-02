@@ -11,7 +11,7 @@
 # Ignore config file
 appsettings.json
 
-# Ignore all bin folders everywhere
+# Ignore all bin/obj/publish folders everywhere
 bin/
 **/bin/
 **/obj/
@@ -20,6 +20,13 @@ bin/
 **/data/
 **/logs/
 **/obj/**
+
+# Deploy artifacts (generated on the CI runner; never committed)
+# deploy-hetzner.sh and .github/workflows/deploy.yml publish into ./publish/
+# and use .deploy/ as a scratch dir. The Blazor hot-reload module is copied
+# into publish/wwwroot/_content/Microsoft.DotNet.HotReload.WebAssembly.Browser/
+# at publish time from the NuGet SDK cache — it does not belong in version control.
+.deploy/
 
 /General_Transitions/
 /Pitchdeck/

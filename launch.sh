@@ -218,7 +218,28 @@ if [ "$MODE" = "web" ]; then
     echo " Webapp will be available at http://localhost:5228"
     echo ""
     cd WebApp/Server
-    dotnet run
+    # Publish the Client to generate all Blazor WASM assets (including blazor.boot.json)
+    echo " Publishing Blazor WebAssembly client assets..."
+    dotnet publish ../Client -c Debug -o ./client-publish
+    # Copy all Blazor WebAssembly client assets to Server wwwroot.
+    # (framework, CSS, JS, images, lib, generated Client.styles.css bundle, and
+    # NuGet static web assets such as _content/MudBlazor)
+    mkdir -p wwwroot
+    cp -r ./client-publish/wwwroot/. wwwroot/ 2>/dev/null || true
+
+    # The Blazor browser hot-reload module is a static web asset of the SDK's
+    # Microsoft.DotNet.HotReload.WebAssembly.Browser package. It is not emitted
+    # into the client publish output, so copy it into wwwroot so the server can
+    # serve it at /_content/Microsoft.DotNet.HotReload.WebAssembly.Browser/...
+    # Without it blazor.webassembly.js fails with "Failed to start platform".
+    HOTRELOAD_PKG="$HOME/.nuget/packages/microsoft.dotnet.hotreload.webassembly.browser"
+    HOTRELOAD_VER=$(ls -d "$HOTRELOAD_PKG"/*/ 2>/dev/null | sort -V | tail -1 | xargs basename)
+    mkdir -p wwwroot/_content/Microsoft.DotNet.HotReload.WebAssembly.Browser
+    cp "$HOTRELOAD_PKG/$HOTRELOAD_VER/staticwebassets"/Microsoft.DotNet.HotReload.WebAssembly.Browser.*.lib.module.js \
+       wwwroot/_content/Microsoft.DotNet.HotReload.WebAssembly.Browser/ 2>/dev/null || true
+
+    rm -rf ./client-publish
+    ASPNETCORE_URLS=http://localhost:5228 dotnet run
 else
     echo " The CLI has been archived and is no longer built (see Archive/Cli/README.md)."
     echo " Use the web interface instead:  ./launch.sh web"

@@ -41,6 +41,18 @@ jobs:
             /p:UseAppHost=false /p:UseSharedCompilation=true
         timeout-minutes: 20
 
+      - name: Add Blazor hot-reload module to wwwroot
+        run: |
+          # dotnet publish does NOT emit the browser hot-reload module into
+          # publish/wwwroot/. Without it blazor.webassembly.js throws
+          # "Failed to start platform" and every static asset 404s. Copy it
+          # from the NuGet SDK cache so it gets deployed with the rest of wwwroot.
+          PKG="$HOME/.nuget/packages/microsoft.dotnet.hotreload.webassembly.browser"
+          VER=$(ls -d "$PKG"/*/ | sort -V | tail -1 | xargs basename)
+          mkdir -p ./publish/wwwroot/_content/Microsoft.DotNet.HotReload.WebAssembly.Browser
+          cp "$PKG/$VER/staticwebassets"/Microsoft.DotNet.HotReload.WebAssembly.Browser.*.lib.module.js \
+             ./publish/wwwroot/_content/Microsoft.DotNet.HotReload.WebAssembly.Browser/
+
       - name: Configure SSH for Hetzner
         run: |
           mkdir -p ~/.ssh

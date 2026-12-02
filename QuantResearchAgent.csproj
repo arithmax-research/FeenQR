@@ -9,7 +9,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>disable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <NoWarn>CS1998,CS8625,CS8603,CS8604,CS8629,CS8601,CS8600,CS8602,CS8632,SKEXP0001,SKEXP0010,SKEXP0050,SKEXP0110</NoWarn>
+    <NoWarn>CS1998,CS8625,CS8603,CS8604,CS8629,CS8601,CS8600,CS8602,CS8632,SKEXP0001,SKEXP0010,SKEXP0050,SKEXP0110,NU1904</NoWarn>
     <EnableDefaultItems>true</EnableDefaultItems>
     <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
     <!-- Build optimization -->
@@ -50,12 +50,12 @@
 
   <ItemGroup>
     <PackageReference Include="AngleSharp" Version="1.8.5" />
-    <PackageReference Include="Microsoft.SemanticKernel" Version="1.25.0" />
-    <PackageReference Include="Microsoft.SemanticKernel.Connectors.OpenAI" Version="1.25.0" />
+    <PackageReference Include="Microsoft.SemanticKernel" Version="1.27.0" />
+    <PackageReference Include="Microsoft.SemanticKernel.Connectors.OpenAI" Version="1.27.0" />
     <PackageReference Include="Microsoft.SemanticKernel.Connectors.Qdrant" Version="1.68.0-preview" />
-    <PackageReference Include="Microsoft.SemanticKernel.Plugins.Core" Version="1.25.0-alpha" />
-    <PackageReference Include="Microsoft.SemanticKernel.Agents.Core" Version="1.25.0-alpha" />
-    <PackageReference Include="Microsoft.SemanticKernel.Plugins.Memory" Version="1.25.0-alpha" />
+    <PackageReference Include="Microsoft.SemanticKernel.Plugins.Core" Version="1.27.0-alpha" />
+    <PackageReference Include="Microsoft.SemanticKernel.Agents.Core" Version="1.27.0-alpha" />
+    <PackageReference Include="Microsoft.SemanticKernel.Plugins.Memory" Version="1.27.0-alpha" />
     <!-- Microsoft.SemanticKernel.Core 1.71.0 removed: conflicts with Microsoft.SemanticKernel 1.25.0.
          Version mismatch causes MethodNotFound on FunctionCallContent.set_Exception at runtime. -->
     <PackageReference Include="Microsoft.Extensions.Configuration" Version="10.0.0" />

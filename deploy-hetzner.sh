@@ -167,6 +167,18 @@ fi
 [ -f "$PUBLISH_DIR/Server.dll" ] || { err "publish/Server.dll not found — publish failed"; exit 1; }
 ok "publish/ ready ($(du -sh "$PUBLISH_DIR" | awk '{print $1}'))"
 
+# Add the Blazor browser hot-reload module (SDK static web asset) so that
+# blazor.webassembly.js can load it at startup. dotnet publish does not emit
+# this file into wwwroot, so without it Blazor fails with "Failed to start
+# platform" and all static assets 404.
+HOTRELOAD_PKG="$HOME/.nuget/packages/microsoft.dotnet.hotreload.webassembly.browser"
+if [ -d "$HOTRELOAD_PKG" ]; then
+  HOTRELOAD_VER=$(ls -d "$HOTRELOAD_PKG"/*/ | sort -V | tail -1 | xargs basename)
+  mkdir -p "$PUBLISH_DIR/wwwroot/_content/Microsoft.DotNet.HotReload.WebAssembly.Browser"
+  cp "$HOTRELOAD_PKG/$HOTRELOAD_VER/staticwebassets"/Microsoft.DotNet.HotReload.WebAssembly.Browser.*.lib.module.js \
+     "$PUBLISH_DIR/wwwroot/_content/Microsoft.DotNet.HotReload.WebAssembly.Browser/" 2>/dev/null || true
+fi
+
 header "Collecting hashes"
 info "Local  : $PUBLISH_DIR"
 ( cd "$PUBLISH_DIR" && find . -type f -print0 | xargs -0 $MD5 ) \
