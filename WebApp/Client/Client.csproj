@@ -13,11 +13,6 @@
     <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly" Version="10.0.0" />
     <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="10.0.0" PrivateAssets="all" />
     <PackageReference Include="MudBlazor" Version="8.15.0" />
-    <!-- Required so the Blazor browser hot-reload module
-         (Microsoft.DotNet.HotReload.WebAssembly.Browser.<hash>.lib.module.js)
-         is restored to the NuGet cache and can be copied into wwwroot.
-         Without it blazor.webassembly.js throws "Failed to start platform". -->
-    <PackageReference Include="Microsoft.DotNet.HotReload.WebAssembly.Browser" Version="10.0.0" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>
