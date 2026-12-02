@@ -171,13 +171,23 @@ ok "publish/ ready ($(du -sh "$PUBLISH_DIR" | awk '{print $1}'))"
 # blazor.webassembly.js can load it at startup. dotnet publish does not emit
 # this file into wwwroot, so without it Blazor fails with "Failed to start
 # platform" and all static assets 404.
+set +e
 HOTRELOAD_PKG="$HOME/.nuget/packages/microsoft.dotnet.hotreload.webassembly.browser"
+HOTRELOAD_MODULE=""
 if [ -d "$HOTRELOAD_PKG" ]; then
-  HOTRELOAD_VER=$(ls -d "$HOTRELOAD_PKG"/*/ | sort -V | tail -1 | xargs basename)
-  mkdir -p "$PUBLISH_DIR/wwwroot/_content/Microsoft.DotNet.HotReload.WebAssembly.Browser"
-  cp "$HOTRELOAD_PKG/$HOTRELOAD_VER/staticwebassets"/Microsoft.DotNet.HotReload.WebAssembly.Browser.*.lib.module.js \
-     "$PUBLISH_DIR/wwwroot/_content/Microsoft.DotNet.HotReload.WebAssembly.Browser/" 2>/dev/null || true
+  HOTRELOAD_VER=$(ls -d "$HOTRELOAD_PKG"/*/ 2>/dev/null | sort -V | tail -1 | xargs basename 2>/dev/null || true)
+  if [ -n "$HOTRELOAD_VER" ]; then
+    HOTRELOAD_MODULE=$(find "$HOTRELOAD_PKG/$HOTRELOAD_VER/staticwebassets" -name "Microsoft.DotNet.HotReload.WebAssembly.Browser.*.lib.module.js" 2>/dev/null | head -1)
+  fi
 fi
+if [ -n "$HOTRELOAD_MODULE" ]; then
+  mkdir -p "$PUBLISH_DIR/wwwroot/_content/Microsoft.DotNet.HotReload.WebAssembly.Browser"
+  cp "$HOTRELOAD_MODULE" "$PUBLISH_DIR/wwwroot/_content/Microsoft.DotNet.HotReload.WebAssembly.Browser/" 2>/dev/null || true
+  info "Copied Blazor hot-reload module: $HOTRELOAD_MODULE"
+else
+  warn "Could not locate Blazor hot-reload module in NuGet cache. Blazor may fail to start."
+fi
+set -e
 
 header "Collecting hashes"
 info "Local  : $PUBLISH_DIR"
