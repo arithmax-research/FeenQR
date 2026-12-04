@@ -318,6 +318,18 @@ builder.Services.AddSingleton<MachineLearningService>();
 // Register Stock Pitch service
 builder.Services.AddSingleton<StockPitchService>();
 
+// Register Telegram Bot Service (if configured)
+var telegramToken = builder.Configuration["Telegram:BotToken"];
+if (!string.IsNullOrEmpty(telegramToken))
+{
+    builder.Services.AddHostedService<TelegramBotService>();
+    Console.WriteLine("✓ Telegram Bot Service registered");
+}
+else
+{
+    Console.WriteLine("⚠ Telegram Bot Token not configured. Skipping Telegram Bot Service registration.");
+}
+
 var app = builder.Build();
 
 // Initialize VectorStoreService for Qdrant
