@@ -1,6 +1,7 @@
 using Microsoft.SemanticKernel;
 using System.ComponentModel;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using RestSharp;
 using Microsoft.Extensions.Logging;
 
@@ -9,6 +10,7 @@ namespace QuantResearchAgent.Services;
 /// <summary>
 /// Service for comprehensive company valuation and fundamental analysis
 /// Consolidated from Financial_Browser_Agent/company_valuation.py
+/// Uses Acheast unified API for all fundamental data
 /// </summary>
 public class CompanyValuationService
 {
@@ -18,19 +20,22 @@ public class CompanyValuationService
     private readonly AlpacaService _alpacaService;
     private readonly Plugins.YahooFinanceDataPlugin _yahooFinancePlugin;
     private readonly HttpClient _httpClient;
+    private readonly AchestService _achestService;
 
     public CompanyValuationService(
         Kernel kernel, 
         ILogger<CompanyValuationService> logger,
         AlpacaService alpacaService,
         Plugins.YahooFinanceDataPlugin yahooFinancePlugin,
-        HttpClient httpClient)
+        HttpClient httpClient,
+        AchestService achestService)
     {
         _kernel = kernel;
         _logger = logger;
         _alpacaService = alpacaService;
         _yahooFinancePlugin = yahooFinancePlugin;
         _httpClient = httpClient;
+        _achestService = achestService;
         _client = new RestClient();
     }
 
@@ -703,29 +708,56 @@ Timestamp: {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss} UTC
     {
         try
         {
-            var response = await _httpClient.GetStringAsync($"http://localhost:5001/fundamentals?ticker={ticker}");
-            var fundamentals = JsonSerializer.Deserialize<JsonElement>(response);
+            // Use Acheast unified API for fundamentals (company overview, financial metrics, profile)
+            var overviewTask = _achestService.GetCompanyOverviewAsync(ticker);
+            var metricsTask = _achestService.GetFinancialMetricsAsync(ticker);
+            var profileTask = _achestService.GetCompanyProfileAsync(ticker);
             
-            // Check if response contains an error
-            if (fundamentals.TryGetProperty("error", out _))
+            await Task.WhenAll(overviewTask, metricsTask, profileTask);
+            
+            var overview = await overviewTask;
+            var metrics = await metricsTask;
+            var profile = await profileTask;
+            
+            // Combine all data into a single JsonElement
+            var combined = new System.Text.Json.Nodes.JsonObject();
+            
+            if (overview.HasValue && overview.Value.ValueKind == JsonValueKind.Object)
             {
-                _logger.LogWarning("API returned error for {Ticker}: {Response}", ticker, response);
-                return null; // Return null so we fall back to mock data
+                foreach (var prop in overview.Value.EnumerateObject())
+                {
+                    combined[prop.Name] = System.Text.Json.Nodes.JsonNode.Parse(prop.Value.GetRawText());
+                }
             }
             
-            // Check if we got valid fundamental data
-            if (!fundamentals.TryGetProperty("currentPrice", out _) || 
-                !fundamentals.TryGetProperty("symbol", out _))
+            if (metrics.HasValue && metrics.Value.ValueKind == JsonValueKind.Object)
             {
-                _logger.LogWarning("API returned incomplete data for {Ticker}", ticker);
-                return null; // Return null so we fall back to mock data
+                foreach (var prop in metrics.Value.EnumerateObject())
+                {
+                    combined[prop.Name] = System.Text.Json.Nodes.JsonNode.Parse(prop.Value.GetRawText());
+                }
             }
             
-            return fundamentals;
+            if (profile.HasValue && profile.Value.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in profile.Value.EnumerateObject())
+                {
+                    combined[prop.Name] = System.Text.Json.Nodes.JsonNode.Parse(prop.Value.GetRawText());
+                }
+            }
+            
+            // Add symbol if not present
+            if (!combined.ContainsKey("symbol"))
+            {
+                combined["symbol"] = ticker;
+            }
+            
+            var combinedJson = JsonSerializer.Serialize(combined);
+            return JsonSerializer.Deserialize<JsonElement>(combinedJson);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Fundamentals API unavailable for {Ticker}, using fallback data", ticker);
+            _logger.LogWarning(ex, "Failed to fetch fundamentals from Acheast for {Ticker}, using fallback data", ticker);
             return null; // Return null so we fall back to mock data
         }
     }

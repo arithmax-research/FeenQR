@@ -204,13 +204,15 @@ builder.Services.AddSingleton<SocialMediaScrapingService>();
 builder.Services.AddSingleton<NewsSentimentAnalysisService>();
 
 // Register CompanyValuationService (needed by ComprehensiveStockAnalysisAgent and TradingTemplateGeneratorAgent)
+// Now uses AchestService for fundamentals via unified API
 builder.Services.AddSingleton<CompanyValuationService>(sp =>
     new CompanyValuationService(
         sp.GetRequiredService<Kernel>(),
         sp.GetRequiredService<ILogger<CompanyValuationService>>(),
         sp.GetRequiredService<AlpacaService>(),
         sp.GetRequiredService<YahooFinanceDataPlugin>(),
-        sp.GetRequiredService<HttpClient>()
+        sp.GetRequiredService<HttpClient>(),
+        sp.GetRequiredService<AchestService>()
     )
 );
 

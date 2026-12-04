@@ -49,7 +49,7 @@ namespace QuantResearchAgent.Services.ResearchAgents
         /// <summary>
         /// Performs comprehensive analysis and provides investment recommendation
         /// </summary>
-        public async Task<string> AnalyzeAndRecommendAsync(string symbol, string assetType = "stock")
+        public async Task<string> AnalyzeAndRecommendAsync(string symbol, string assetType = "stock", int lookbackDays = 100)
         {
             var analysisBuilder = new StringBuilder();
             var timestamp = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss UTC");
@@ -58,6 +58,7 @@ namespace QuantResearchAgent.Services.ResearchAgents
             analysisBuilder.AppendLine($"COMPREHENSIVE INVESTMENT ANALYSIS: {symbol.ToUpper()}");
             analysisBuilder.AppendLine($"Asset Type: {assetType.ToUpper()}");
             analysisBuilder.AppendLine($"Analysis Date: {timestamp}");
+            analysisBuilder.AppendLine($"Lookback Period: {lookbackDays} days");
             analysisBuilder.AppendLine(new string('=', 80));
 
             try
@@ -75,7 +76,7 @@ namespace QuantResearchAgent.Services.ResearchAgents
                 analysisBuilder.AppendLine(newsAnalysis);
 
                 // 3. Technical Analysis
-                var technicalAnalysis = await PerformTechnicalAnalysisAsync(symbol);
+                var technicalAnalysis = await PerformTechnicalAnalysisAsync(symbol, lookbackDays);
                 analysisBuilder.AppendLine("\n TECHNICAL ANALYSIS");
                 analysisBuilder.AppendLine(new string('-', 40));
                 analysisBuilder.AppendLine(technicalAnalysis);
@@ -362,23 +363,24 @@ namespace QuantResearchAgent.Services.ResearchAgents
             }
         }
 
-        private async Task<string> PerformTechnicalAnalysisAsync(string symbol)
+        private async Task<string> PerformTechnicalAnalysisAsync(string symbol, int lookbackDays = 100)
         {
             try
             {
                 var result = new StringBuilder();
 
                 // Short-term technical analysis
-                var shortTermTA = await _technicalAnalysisService.PerformFullAnalysisAsync(symbol, 100);
-                result.AppendLine("Short-term Analysis (100 days):");
+                var shortTermTA = await _technicalAnalysisService.PerformFullAnalysisAsync(symbol, lookbackDays);
+                result.AppendLine($"Short-term Analysis ({lookbackDays} days):");
                 result.AppendLine($"Signal: {shortTermTA.OverallSignal}");
                 result.AppendLine($"Signal Strength: {shortTermTA.SignalStrength:F2}");
                 result.AppendLine($"Reasoning: {shortTermTA.Reasoning}");
                 result.AppendLine();
 
-                // Long-term technical analysis
-                var longTermTA = await _technicalAnalysisService.PerformFullAnalysisAsync(symbol, 1800);
-                result.AppendLine("Long-term Analysis (7 years):");
+                // Long-term technical analysis (use 18x the lookback for long-term perspective, min 1800)
+                int longTermDays = Math.Max(lookbackDays * 18, 1800);
+                var longTermTA = await _technicalAnalysisService.PerformFullAnalysisAsync(symbol, longTermDays);
+                result.AppendLine($"Long-term Analysis ({longTermDays} days):");
                 result.AppendLine($"Signal: {longTermTA.OverallSignal}");
                 result.AppendLine($"Signal Strength: {longTermTA.SignalStrength:F2}");
                 result.AppendLine($"Reasoning: {longTermTA.Reasoning}");

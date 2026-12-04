@@ -504,12 +504,12 @@ Return your analysis in this JSON format:
                     case "ta_indicators":
                     case "ta_compare":
                     case "ta_patterns":
-                        return await ExecuteTechnicalAnalysisAsync(symbols);
+                        return await ExecuteTechnicalAnalysisAsync(symbols, parameters);
                     
                     // Fundamental Analysis
                     case "fundamental_analysis":
                     case "comprehensive_analysis":
-                        return await ExecuteFundamentalAnalysisAsync(symbols);
+                        return await ExecuteFundamentalAnalysisAsync(symbols, parameters);
                     
                     // News & Sentiment Analysis
                     case "news_sentiment":
@@ -718,7 +718,8 @@ Return your analysis in this JSON format:
             {
                 try
                 {
-                    var marketData = await _yahooFinanceService.GetMarketDataAsync(symbol);
+                    // Use MarketDataService which routes through achest (primary) with fallbacks
+                    var marketData = await _marketDataService.GetMarketDataAsync(symbol);
                     results.Add(new { Symbol = symbol, Data = marketData });
                 }
                 catch (Exception ex)
@@ -735,53 +736,89 @@ Return your analysis in this JSON format:
             };
         }
 
-        private async Task<ToolResult> ExecuteTechnicalAnalysisAsync(string[] symbols)
+        private async Task<ToolResult> ExecuteTechnicalAnalysisAsync(string[] symbols, Dictionary<string, object> parameters)
         {
             var results = new List<object>();
-            
+
+            // Extract days parameter from LLM analysis, default to 100 if not specified
+            int lookbackDays = 100;
+            if (parameters != null && parameters.TryGetValue("days", out var daysObj))
+            {
+                if (daysObj is int days)
+                {
+                    lookbackDays = days;
+                }
+                else if (daysObj is JsonElement jsonElement && jsonElement.ValueKind == JsonValueKind.Number)
+                {
+                    lookbackDays = jsonElement.GetInt32();
+                }
+                else if (int.TryParse(daysObj.ToString(), out var parsedDays))
+                {
+                    lookbackDays = parsedDays;
+                }
+            }
+
             foreach (var symbol in symbols.Take(3)) // Limit for performance
             {
                 try
                 {
-                    var analysis = await _technicalAnalysisService.PerformFullAnalysisAsync(symbol, 100);
-                    results.Add(new { Symbol = symbol, Analysis = analysis });
+                    var analysis = await _technicalAnalysisService.PerformFullAnalysisAsync(symbol, lookbackDays);
+                    results.Add(new { Symbol = symbol, Analysis = analysis, LookbackDays = lookbackDays });
                 }
                 catch (Exception ex)
                 {
                     results.Add(new { Symbol = symbol, Error = ex.Message });
                 }
             }
-            
-            return new ToolResult 
-            { 
-                ToolName = "technical_analysis", 
-                Success = true, 
-                Data = results 
+
+            return new ToolResult
+            {
+                ToolName = "technical_analysis",
+                Success = true,
+                Data = results
             };
         }
 
-        private async Task<ToolResult> ExecuteFundamentalAnalysisAsync(string[] symbols)
+        private async Task<ToolResult> ExecuteFundamentalAnalysisAsync(string[] symbols, Dictionary<string, object> parameters)
         {
             var results = new List<object>();
-            
+
+            // Extract days parameter from LLM analysis, default to 100 if not specified
+            int lookbackDays = 100;
+            if (parameters != null && parameters.TryGetValue("days", out var daysObj))
+            {
+                if (daysObj is int days)
+                {
+                    lookbackDays = days;
+                }
+                else if (daysObj is JsonElement jsonElement && jsonElement.ValueKind == JsonValueKind.Number)
+                {
+                    lookbackDays = jsonElement.GetInt32();
+                }
+                else if (int.TryParse(daysObj.ToString(), out var parsedDays))
+                {
+                    lookbackDays = parsedDays;
+                }
+            }
+
             foreach (var symbol in symbols.Take(3))
             {
                 try
                 {
-                    var analysis = await _comprehensiveAnalysisAgent.AnalyzeAndRecommendAsync(symbol, "stock");
-                    results.Add(new { Symbol = symbol, Analysis = analysis });
+                    var analysis = await _comprehensiveAnalysisAgent.AnalyzeAndRecommendAsync(symbol, "stock", lookbackDays);
+                    results.Add(new { Symbol = symbol, Analysis = analysis, LookbackDays = lookbackDays });
                 }
                 catch (Exception ex)
                 {
                     results.Add(new { Symbol = symbol, Error = ex.Message });
                 }
             }
-            
-            return new ToolResult 
-            { 
-                ToolName = "fundamental_analysis", 
-                Success = true, 
-                Data = results 
+
+            return new ToolResult
+            {
+                ToolName = "fundamental_analysis",
+                Success = true,
+                Data = results
             };
         }
 
@@ -876,7 +913,8 @@ Return your analysis in this JSON format:
                 {
                     try
                     {
-                        var quote = await _alpacaService.GetMarketDataAsync(symbol);
+                        // Use MarketDataService which routes through achest (primary) with fallbacks
+                        var quote = await _marketDataService.GetMarketDataAsync(symbol);
                         results.Add(new { Symbol = symbol, Quote = quote });
                     }
                     catch (Exception ex)
