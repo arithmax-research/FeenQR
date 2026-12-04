@@ -1,6 +1,7 @@
 using QuantResearchAgent.Services;
 using QuantResearchAgent.Services.ResearchAgents;
 using QuantResearchAgent.Plugins;
+using Feen.Services;
 using Microsoft.SemanticKernel;
 using Microsoft.SemanticKernel.Embeddings;
 using Microsoft.SemanticKernel.Memory;
@@ -202,6 +203,21 @@ builder.Services.AddSingleton<UrlNewsScrapingService>();
 builder.Services.AddSingleton<SocialMediaScrapingService>();
 builder.Services.AddSingleton<NewsSentimentAnalysisService>();
 
+// Register CompanyValuationService (needed by ComprehensiveStockAnalysisAgent and TradingTemplateGeneratorAgent)
+builder.Services.AddSingleton<CompanyValuationService>(sp =>
+    new CompanyValuationService(
+        sp.GetRequiredService<Kernel>(),
+        sp.GetRequiredService<ILogger<CompanyValuationService>>(),
+        sp.GetRequiredService<AlpacaService>(),
+        sp.GetRequiredService<YahooFinanceDataPlugin>(),
+        sp.GetRequiredService<HttpClient>()
+    )
+);
+
+// Register Research Agents
+builder.Services.AddSingleton<ComprehensiveStockAnalysisAgent>();
+builder.Services.AddSingleton<TradingTemplateGeneratorAgent>();
+
 // Register enhanced article sentiment analysis services
 // ⚠️ IMPORTANT: These services must also be registered in main Program.cs
 // See SYNC_SERVICES.md for details
@@ -248,6 +264,7 @@ builder.Services.AddSingleton<VectorStoreService>();
 builder.Services.AddSingleton<WebDataExtractionService>();
 builder.Services.AddSingleton<GoogleWebSearchPlugin>();
 builder.Services.AddSingleton<IWebSearchPlugin, GoogleWebSearchPlugin>();
+builder.Services.AddSingleton<YahooFinanceDataPlugin>();
 builder.Services.AddSingleton<IFinancialDataPlugin, YahooFinanceDataPlugin>();
 builder.Services.AddSingleton<LLMRouterService>();
 builder.Services.AddSingleton<ILLMService>(sp => sp.GetRequiredService<LLMRouterService>());
@@ -277,6 +294,67 @@ builder.Services.AddSingleton<ReportGenerationService>();
 builder.Services.AddSingleton<LinkedInScrapingService>();
 builder.Services.AddSingleton<PaperRAGService>();
 builder.Services.AddSingleton<MarketSentimentAgentService>();
+builder.Services.AddSingleton<TimeSeriesAnalysisService>();
+builder.Services.AddSingleton<CointegrationAnalysisService>();
+builder.Services.AddSingleton<TimeSeriesForecastingService>();
+builder.Services.AddSingleton<FeatureEngineeringService>();
+builder.Services.AddSingleton<ModelValidationService>();
+builder.Services.AddSingleton<AdvancedRiskService>();
+builder.Services.AddSingleton<EarningsCallService>();
+builder.Services.AddSingleton<SupplyChainService>();
+builder.Services.AddSingleton<OrderBookAnalysisService>();
+builder.Services.AddSingleton<MarketImpactService>();
+builder.Services.AddSingleton<ExecutionService>();
+builder.Services.AddSingleton<StrategyBuilderService>();
+builder.Services.AddSingleton<NotebookService>();
+builder.Services.AddSingleton<DataValidationService>();
+builder.Services.AddSingleton<CorporateActionService>();
+// Services that need their own HttpClient with specific BaseAddress
+// Using AddHttpClient to avoid conflicts with shared HttpClient
+builder.Services.AddHttpClient<WorldBankService>((sp, client) =>
+{
+    client.BaseAddress = new Uri("http://api.worldbank.org/v2/");
+    client.DefaultRequestHeaders.Add("User-Agent", "QuantResearchAgent/1.0");
+    client.Timeout = TimeSpan.FromSeconds(30);
+});
+
+builder.Services.AddHttpClient<IMFService>((sp, client) =>
+{
+    client.BaseAddress = new Uri("https://www.imf.org/external/datamapper/api/v1/");
+    client.Timeout = TimeSpan.FromSeconds(30);
+});
+
+builder.Services.AddHttpClient<OECDService>((sp, client) =>
+{
+    client.BaseAddress = new Uri("https://stats.oecd.org/SDMX-JSON/");
+    client.Timeout = TimeSpan.FromSeconds(30);
+});
+
+builder.Services.AddHttpClient<AdvancedAlpacaService>((sp, client) =>
+{
+    var config = sp.GetRequiredService<IConfiguration>();
+    var baseUrl = config["Alpaca:BaseUrl"] ?? "https://paper-api.alpaca.markets";
+    client.BaseAddress = new Uri(baseUrl);
+    client.Timeout = TimeSpan.FromSeconds(30);
+});
+
+builder.Services.AddHttpClient<FREDService>((sp, client) =>
+{
+    client.BaseAddress = new Uri("https://api.stlouisfed.org/fred");
+    client.Timeout = TimeSpan.FromSeconds(30);
+});
+
+// Register other services that don't configure HttpClient BaseAddress
+builder.Services.AddSingleton<AutoMLService>();
+builder.Services.AddSingleton<ReinforcementLearningService>();
+builder.Services.AddSingleton<WebIntelligenceService>();
+builder.Services.AddSingleton<PatentAnalysisService>();
+builder.Services.AddSingleton<FederalReserveService>();
+builder.Services.AddSingleton<GlobalEconomicService>();
+builder.Services.AddSingleton<GeopoliticalRiskService>();
+builder.Services.AddSingleton<OptionsFlowService>();
+builder.Services.AddSingleton<VolatilityTradingService>();
+builder.Services.AddSingleton<AdvancedMicrostructureService>();
 
 
 
@@ -317,6 +395,9 @@ builder.Services.AddSingleton<MachineLearningService>();
 
 // Register Stock Pitch service
 builder.Services.AddSingleton<StockPitchService>();
+
+// Register Intelligent AI Assistant Service
+builder.Services.AddSingleton<IntelligentAIAssistantService>();
 
 // Register Telegram Bot Service (if configured)
 var telegramToken = builder.Configuration["Telegram:BotToken"];

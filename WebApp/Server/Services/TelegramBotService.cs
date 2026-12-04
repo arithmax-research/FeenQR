@@ -125,7 +125,30 @@ namespace Server.Services
                 using var scope = _serviceProvider.CreateScope();
                 var aiAssistant = scope.ServiceProvider.GetRequiredService<IntelligentAIAssistantService>();
 
-                var response = await aiAssistant.ProcessUserRequestAsync(userMessage);
+                // Create progress reporter that sends updates to Telegram
+                var progress = new Progress<string>(async update =>
+                {
+                    try
+                    {
+                        // Skip very short updates to avoid spam
+                        if (update.Length > 10)
+                        {
+                            await _botClient.SendTextMessageAsync(
+                                chatId,
+                                update,
+                                parseMode: ParseMode.Markdown,
+                                cancellationToken: cancellationToken);
+                            // Small delay to avoid rate limits
+                            await Task.Delay(200, cancellationToken);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Failed to send progress update");
+                    }
+                });
+
+                var response = await aiAssistant.ProcessUserRequestAsync(userMessage, progress);
                 await SendLongMessageAsync(chatId, response, cancellationToken);
             }
             catch (Exception ex)
@@ -302,8 +325,28 @@ namespace Server.Services
                 using var scope = _serviceProvider.CreateScope();
                 var aiAssistant = scope.ServiceProvider.GetRequiredService<IntelligentAIAssistantService>();
 
+                var progress = new Progress<string>(async update =>
+                {
+                    try
+                    {
+                        if (update.Length > 10)
+                        {
+                            await _botClient.SendTextMessageAsync(
+                                chatId,
+                                update,
+                                parseMode: ParseMode.Markdown,
+                                cancellationToken: cancellationToken);
+                            await Task.Delay(200, cancellationToken);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Failed to send progress update");
+                    }
+                });
+
                 var prompt = $"Perform a comprehensive analysis of {symbol} including technical, fundamental, and sentiment analysis";
-                var response = await aiAssistant.ProcessUserRequestAsync(prompt);
+                var response = await aiAssistant.ProcessUserRequestAsync(prompt, progress);
 
                 await SendLongMessageAsync(chatId, response, cancellationToken);
             }
@@ -326,7 +369,27 @@ namespace Server.Services
                 using var scope = _serviceProvider.CreateScope();
                 var aiAssistant = scope.ServiceProvider.GetRequiredService<IntelligentAIAssistantService>();
 
-                var response = await aiAssistant.ProcessUserRequestAsync("Show my portfolio summary with positions and performance metrics");
+                var progress = new Progress<string>(async update =>
+                {
+                    try
+                    {
+                        if (update.Length > 10)
+                        {
+                            await _botClient.SendTextMessageAsync(
+                                chatId,
+                                update,
+                                parseMode: ParseMode.Markdown,
+                                cancellationToken: cancellationToken);
+                            await Task.Delay(200, cancellationToken);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Failed to send progress update");
+                    }
+                });
+
+                var response = await aiAssistant.ProcessUserRequestAsync("Show my portfolio summary with positions and performance metrics", progress);
 
                 await SendLongMessageAsync(chatId, response, cancellationToken);
             }
@@ -349,7 +412,27 @@ namespace Server.Services
                 using var scope = _serviceProvider.CreateScope();
                 var aiAssistant = scope.ServiceProvider.GetRequiredService<IntelligentAIAssistantService>();
 
-                var response = await aiAssistant.ProcessUserRequestAsync("Give me a market overview with major indices, crypto, and key movers");
+                var progress = new Progress<string>(async update =>
+                {
+                    try
+                    {
+                        if (update.Length > 10)
+                        {
+                            await _botClient.SendTextMessageAsync(
+                                chatId,
+                                update,
+                                parseMode: ParseMode.Markdown,
+                                cancellationToken: cancellationToken);
+                            await Task.Delay(200, cancellationToken);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Failed to send progress update");
+                    }
+                });
+
+                var response = await aiAssistant.ProcessUserRequestAsync("Give me a market overview with major indices, crypto, and key movers", progress);
 
                 await SendLongMessageAsync(chatId, response, cancellationToken);
             }
@@ -372,8 +455,28 @@ namespace Server.Services
                 using var scope = _serviceProvider.CreateScope();
                 var aiAssistant = scope.ServiceProvider.GetRequiredService<IntelligentAIAssistantService>();
 
+                var progress = new Progress<string>(async update =>
+                {
+                    try
+                    {
+                        if (update.Length > 10)
+                        {
+                            await _botClient.SendTextMessageAsync(
+                                chatId,
+                                update,
+                                parseMode: ParseMode.Markdown,
+                                cancellationToken: cancellationToken);
+                            await Task.Delay(200, cancellationToken);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Failed to send progress update");
+                    }
+                });
+
                 var prompt = $"Analyze market sentiment for {symbol} including news, social media, and technical sentiment";
-                var response = await aiAssistant.ProcessUserRequestAsync(prompt);
+                var response = await aiAssistant.ProcessUserRequestAsync(prompt, progress);
 
                 await SendLongMessageAsync(chatId, response, cancellationToken);
             }

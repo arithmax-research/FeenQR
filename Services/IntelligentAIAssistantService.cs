@@ -205,7 +205,7 @@ namespace QuantResearchAgent.Services
             _conversationHistory = new List<ConversationMessage>();
         }
 
-        public async Task<string> ProcessUserRequestAsync(string userInput)
+        public async Task<string> ProcessUserRequestAsync(string userInput, IProgress<string>? progress = null)
         {
             // Add user message to conversation history
             _conversationHistory.Add(new ConversationMessage 
@@ -215,6 +215,7 @@ namespace QuantResearchAgent.Services
                 Timestamp = DateTime.UtcNow 
             });
 
+            progress?.Report("🤔 **AI Assistant is analyzing your request...**");
             Console.WriteLine("\nAI Assistant is analyzing your request...\n");
 
             try
@@ -222,9 +223,14 @@ namespace QuantResearchAgent.Services
                 // Step 1: Analyze the user request to determine intent and required tools
                 var analysisResult = await AnalyzeUserRequestAsync(userInput);
                 
+                var analysisMsg = $"**Analysis:** {analysisResult.Intent}\n**Selected tools:** {string.Join(", ", analysisResult.RequiredTools)}";
+                if (analysisResult.ExtractedSymbols.Any())
+                {
+                    analysisMsg += $"\n**Symbols detected:** {string.Join(", ", analysisResult.ExtractedSymbols)}";
+                }
+                progress?.Report(analysisMsg);
                 Console.WriteLine($"Analysis: {analysisResult.Intent}");
                 Console.WriteLine($"Selected tools: {string.Join(", ", analysisResult.RequiredTools)}");
-                
                 if (analysisResult.ExtractedSymbols.Any())
                 {
                     Console.WriteLine($"Symbols detected: {string.Join(", ", analysisResult.ExtractedSymbols)}");
@@ -236,20 +242,24 @@ namespace QuantResearchAgent.Services
                 
                 foreach (var tool in analysisResult.RequiredTools)
                 {
+                    progress?.Report($"⚙️ **Executing tool:** `{tool}`");
                     Console.WriteLine($"Executing tool: {tool}");
                     var result = await ExecuteToolAsync(tool, analysisResult.ExtractedSymbols, analysisResult.Parameters);
                     toolResults.Add(result);
                     
                     if (result.Success)
                     {
+                        progress?.Report($"✅ **Tool completed:** `{tool}`");
                         Console.WriteLine($"  -> {tool}: SUCCESS");
                     }
                     else
                     {
+                        progress?.Report($"❌ **Tool failed:** `{tool}` - {result.ErrorMessage}");
                         Console.WriteLine($"  -> {tool}: FAILED - {result.ErrorMessage}");
                     }
                 }
 
+                progress?.Report("🔄 **Synthesizing comprehensive response...**");
                 Console.WriteLine("\nSynthesizing comprehensive response...\n");
 
                 // Step 3: Synthesize all results into a coherent response

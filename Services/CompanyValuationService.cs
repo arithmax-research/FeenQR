@@ -725,7 +725,7 @@ Timestamp: {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss} UTC
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to fetch fundamentals from API for {Ticker}", ticker);
+            _logger.LogWarning(ex, "Fundamentals API unavailable for {Ticker}, using fallback data", ticker);
             return null; // Return null so we fall back to mock data
         }
     }
