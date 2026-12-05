@@ -28,4 +28,12 @@
     <ProjectReference Include="..\..\QuantResearchAgent.csproj" />
   </ItemGroup>
 
+  <!-- Exclude Hot Reload static web assets in Release builds -->
+  <Target Name="RemoveHotReloadStaticWebAssets" BeforeTargets="ComputeStaticWebAssets" Condition="'$(Configuration)' == 'Release'">
+    <ItemGroup>
+      <StaticWebAsset Remove="@(StaticWebAsset)" Condition="%(StaticWebAsset.Identity.Contains('Microsoft.DotNet.HotReload.WebAssembly.Browser'))" />
+      <StaticWebAsset Remove="@(StaticWebAsset)" Condition="%(StaticWebAsset.SourceId.Contains('Microsoft.DotNet.HotReload.WebAssembly.Browser'))" />
+    </ItemGroup>
+  </Target>
+
 </Project>

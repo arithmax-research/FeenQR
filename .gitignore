@@ -20,6 +20,8 @@ bin/
 **/data/
 **/logs/
 **/obj/**
+**/wwwroot/
+
 
 # Deploy artifacts (generated on the CI runner; never committed)
 # deploy-hetzner.sh and .github/workflows/deploy.yml publish into ./publish/

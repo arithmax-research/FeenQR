@@ -167,21 +167,9 @@ fi
 [ -f "$PUBLISH_DIR/Server.dll" ] || { err "publish/Server.dll not found — publish failed"; exit 1; }
 ok "publish/ ready ($(du -sh "$PUBLISH_DIR" | awk '{print $1}'))"
 
-# Add the Blazor browser hot-reload module (SDK static web asset) so that
-# blazor.webassembly.js can load it at startup. dotnet publish does not emit
-# this file into wwwroot, so without it Blazor fails with "Failed to start
-# platform" and all static assets 404.
-# Search all NuGet version dirs since the resolved version depends on the SDK.
-set +e
-HOTRELOAD_MODULE=$(find "$HOME/.nuget/packages/microsoft.dotnet.hotreload.webassembly.browser" -name "Microsoft.DotNet.HotReload.WebAssembly.Browser.*.lib.module.js" 2>/dev/null | head -1)
-set -e
-if [ -n "$HOTRELOAD_MODULE" ]; then
-  mkdir -p "$PUBLISH_DIR/wwwroot/_content/Microsoft.DotNet.HotReload.WebAssembly.Browser"
-  cp "$HOTRELOAD_MODULE" "$PUBLISH_DIR/wwwroot/_content/Microsoft.DotNet.HotReload.WebAssembly.Browser/" 2>/dev/null || true
-  info "Copied Blazor hot-reload module: $HOTRELOAD_MODULE"
-else
-  warn "Could not locate Blazor hot-reload module in NuGet cache. Blazor may fail to start."
-fi
+# NOTE: Hot Reload module is NOT copied for Release builds.
+# Client.csproj has <BlazorEnableHotReload Condition="'$(Configuration)' == 'Release'">false</BlazorEnableHotReload>
+# which strips Hot Reload from Release builds. Only Debug builds need it.
 
 header "Collecting hashes"
 info "Local  : $PUBLISH_DIR"
