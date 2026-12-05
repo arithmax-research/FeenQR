@@ -10,6 +10,7 @@
 
 # Ignore config file
 appsettings.json
+prod-appsettings.json
 
 # Ignore all bin/obj/publish folders everywhere
 bin/
