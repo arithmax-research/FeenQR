@@ -44,19 +44,8 @@ RUN --mount=type=cache,target=/root/.nuget/packages,sharing=locked \
     dotnet publish WebApp/Server/Server.csproj -c Release -o /app/publish \
         /p:UseAppHost=false /p:UseSharedCompilation=true
 
-# dotnet publish does NOT emit the Blazor browser hot-reload module into
-# wwwroot. Without it blazor.webassembly.js throws "Failed to start platform".
-# Copy it from the Docker build container's NuGet cache into the publish output.
-RUN --mount=type=cache,target=/root/.nuget/packages,sharing=locked \
-    bash -c 'set -e && \
-    MODULE=$(find /root/.nuget/packages/microsoft.dotnet.hotreload.webassembly.browser -name "Microsoft.DotNet.HotReload.WebAssembly.Browser.*.lib.module.js" 2>/dev/null | head -1) && \
-    if [ -n "$MODULE" ]; then \
-      mkdir -p /app/publish/wwwroot/_content/Microsoft.DotNet.HotReload.WebAssembly.Browser && \
-      cp "$MODULE" /app/publish/wwwroot/_content/Microsoft.DotNet.HotReload.WebAssembly.Browser/ && \
-      echo "Copied Blazor hot-reload module: $MODULE"; \
-    else \
-      echo "WARNING: Could not locate Blazor hot-reload module in NuGet cache." >&2; \
-    fi'
+# Hot Reload is disabled for production builds via <BlazorEnableHotReload>false</BlazorEnableHotReload>
+# in Client.csproj. No need to copy the hot-reload module.
 
 # ── Stage 3: runtime ────────────────────────────────────────────────────────
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final

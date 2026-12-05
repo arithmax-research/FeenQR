@@ -7,6 +7,8 @@
     <!-- Blazor WASM optimization -->
     <RunAOTCompilation>false</RunAOTCompilation>
     <BlazorEnableCompression>false</BlazorEnableCompression>
+    <!-- Disable Hot Reload in production -->
+    <BlazorEnableHotReload Condition="'$(Configuration)' == 'Release'">false</BlazorEnableHotReload>
   </PropertyGroup>
 
   <ItemGroup>

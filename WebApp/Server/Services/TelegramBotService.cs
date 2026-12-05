@@ -24,6 +24,7 @@ namespace Server.Services
         private readonly TelegramBotClient _botClient;
         private readonly ReceiverOptions _receiverOptions;
         private string? _botUsername;
+        private CancellationTokenSource? _receiverCts;
 
         public TelegramBotService(
             ILogger<TelegramBotService> logger,
@@ -58,20 +59,20 @@ namespace Server.Services
 
             try
             {
+                // Drop any pending updates and terminate other getUpdates connections
+                // This prevents the 409 Conflict error when another instance is polling
+                await _botClient.DeleteWebhookAsync(dropPendingUpdates: true, cancellationToken: stoppingToken);
+                _logger.LogInformation("Dropped pending updates and terminated other polling connections");
+
+                // Small delay to allow Telegram to fully terminate other connections
+                await Task.Delay(1000, stoppingToken);
+
                 var me = await _botClient.GetMeAsync(cancellationToken: stoppingToken);
                 _botUsername = me.Username;
                 _logger.LogInformation("Telegram Bot connected: @{BotUsername} ({FirstName})", me.Username, me.FirstName);
 
-                _botClient.StartReceiving(
-                    updateHandler: HandleUpdateAsync,
-                    pollingErrorHandler: HandlePollingErrorAsync,
-                    receiverOptions: _receiverOptions,
-                    cancellationToken: stoppingToken
-                );
-
-                _logger.LogInformation("Telegram Bot is now listening for messages...");
-
-                await Task.Delay(Timeout.Infinite, stoppingToken);
+                // Start the receiver loop with automatic restart on 409 conflicts
+                await RunReceiverLoopAsync(stoppingToken);
             }
             catch (OperationCanceledException)
             {
@@ -81,6 +82,75 @@ namespace Server.Services
             {
                 _logger.LogError(ex, "Error starting Telegram Bot Service");
                 throw;
+            }
+        }
+
+        private async Task RunReceiverLoopAsync(CancellationToken stoppingToken)
+        {
+            const int maxRetries = 10;
+            const int baseDelayMs = 3000;
+            int consecutiveFailures = 0;
+
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                // Create a new cancellation token source for this receiver instance
+                _receiverCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+
+                try
+                {
+                    _logger.LogInformation("Starting Telegram update receiver...");
+
+                    _botClient.StartReceiving(
+                        updateHandler: HandleUpdateAsync,
+                        pollingErrorHandler: HandlePollingErrorAsync,
+                        receiverOptions: _receiverOptions,
+                        cancellationToken: _receiverCts.Token
+                    );
+
+                    _logger.LogInformation("Telegram Bot is now listening for messages...");
+
+                    // Wait for either the main stopping token or the receiver to fail
+                    await Task.Delay(Timeout.Infinite, _receiverCts.Token);
+                }
+                catch (OperationCanceledException) when (_receiverCts.Token.IsCancellationRequested && !stoppingToken.IsCancellationRequested)
+                {
+                    // Receiver was cancelled due to a polling error (likely 409)
+                    consecutiveFailures++;
+                    _logger.LogWarning("Receiver stopped (failure #{FailureCount}). Restarting...", consecutiveFailures);
+
+                    if (consecutiveFailures >= maxRetries)
+                    {
+                        _logger.LogError("Max consecutive receiver failures ({MaxRetries}) reached. Giving up.", maxRetries);
+                        throw new InvalidOperationException($"Telegram bot receiver failed {maxRetries} times consecutively. Another instance may be running with the same token.");
+                    }
+
+                    // Wait before restart with exponential backoff
+                    var delay = baseDelayMs * Math.Min(consecutiveFailures, 5); // Cap at 5x base delay
+                    _logger.LogInformation("Waiting {Delay}ms before restarting receiver...", delay);
+                    await Task.Delay(delay, stoppingToken);
+
+                    // Try to drop pending updates again before restart
+                    try
+                    {
+                        await _botClient.DeleteWebhookAsync(dropPendingUpdates: true, cancellationToken: stoppingToken);
+                        _logger.LogInformation("Dropped pending updates before restart");
+                    }
+                    catch (Exception dropEx)
+                    {
+                        _logger.LogWarning(dropEx, "Failed to drop pending updates before restart");
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    // Main stopping token was cancelled - normal shutdown
+                    _logger.LogInformation("Telegram Bot Service stopping...");
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Unexpected error in receiver loop");
+                    throw;
+                }
             }
         }
 
@@ -550,6 +620,14 @@ namespace Server.Services
             };
 
             _logger.LogError(exception, "Telegram polling error: {ErrorMessage}", errorMessage);
+
+            // If it's a 409 Conflict, cancel the receiver to trigger a restart
+            if (exception is ApiRequestException conflictEx && conflictEx.ErrorCode == 409)
+            {
+                _logger.LogWarning("Detected 409 Conflict - signalling receiver restart");
+                _receiverCts?.Cancel();
+            }
+
             return Task.CompletedTask;
         }
 
