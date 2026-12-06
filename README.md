@@ -3,7 +3,7 @@
   
   # FeenQR
   
-  **An Intelligent Quantitative Research Agent System**
+  **An Intelligent Quantitative Researcher**
   
   [![Build Status](https://img.shields.io/badge/build-passing-brightgreen.svg)](https://github.com/arithmax-research/FeenQR)
   [![System Status](https://img.shields.io/badge/system-stable-green.svg)](https://github.com/arithmax-research/FeenQR)
@@ -60,6 +60,11 @@ An intelligent, agentic system built with the Microsoft Semantic Kernel Architec
 [![Code Quality](https://img.shields.io/badge/code_quality-A+-brightgreen.svg)](https://github.com/arithmax-research/FeenQR)
 
 </div>
+
+## Demo
+
+[![Watch the video](https://youtube.com)](https://www.youtube.com/watch?v=yZtewO1nTPY)
+
 
 ## Features
 

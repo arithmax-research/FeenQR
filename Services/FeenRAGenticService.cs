@@ -25,6 +25,7 @@ namespace QuantResearchAgent.Services
         private readonly YFinanceNewsService _newsService;
         private readonly NewsSentimentAnalysisService _sentimentNewsService;
         private readonly GoogleWebSearchPlugin _googleSearchPlugin;
+        private readonly AchestService? _achest;
         private readonly Kernel _openAIKernel;
         private readonly Kernel _deepSeekKernel;
 
@@ -52,7 +53,8 @@ namespace QuantResearchAgent.Services
             YFinanceNewsService newsService,
             NewsSentimentAnalysisService sentimentNewsService,
             GoogleWebSearchPlugin googleSearchPlugin,
-            Kernel kernel)
+            Kernel kernel,
+            AchestService? achest = null)
         {
             _marketDataService = marketDataService;
             _statisticalService = statisticalService;
@@ -63,6 +65,7 @@ namespace QuantResearchAgent.Services
             _googleSearchPlugin = googleSearchPlugin;
             _openAIKernel = kernel;
             _deepSeekKernel = kernel; // Use same kernel for now
+            _achest = achest;
         }
 
         public async Task<FeenResponse> ChatAsync(string userMessage, string modelProvider = "openai", List<ConversationMessage>? conversationHistory = null)
@@ -607,7 +610,13 @@ Respond with a JSON object of tools to use:
             sb.AppendLine($"### Live Market Listing & News Verification (UTC {DateTime.UtcNow:yyyy-MM-dd HH:mm})");
             sb.AppendLine($"*Search Query: \"{query}\"*");
 
-            var yahooTask = FetchYahooSearchAsync(query);
+            // Strip filler words so Yahoo Finance search receives concise entity/ticker terms
+            var yahooCleanQuery = Regex.Replace(query, @"\b(stock|ticker|market|news|analysis|video|transcript|price|today|latest|ipo|for|the|and|go|orbit)\b", " ", RegexOptions.IgnoreCase);
+            yahooCleanQuery = Regex.Replace(yahooCleanQuery, @"[^A-Za-z0-9\s\.\-]", " ");
+            yahooCleanQuery = Regex.Replace(yahooCleanQuery, @"\s+", " ").Trim();
+            if (string.IsNullOrWhiteSpace(yahooCleanQuery)) yahooCleanQuery = query;
+
+            var yahooTask = FetchYahooSearchAsync(yahooCleanQuery);
             var gnewsTask = FetchGoogleNewsRssAsync(query);
             var cseTask = SafeGoogleSearchAsync(query);
 
@@ -617,15 +626,35 @@ Respond with a JSON object of tools to use:
             var gNews = await gnewsTask;
             var cseResults = await cseTask;
 
+            // Second-pass ticker extraction: harvest any explicit tickers surfaced in headlines/snippets (e.g. "(SPCX)", "Ticker SPCX", "NASDAQ: SPCX")
+            var discoveredTickers = ExtractCandidateTickers(symbol, query, gNews, cseResults);
+            var verifiedQuotes = new List<string>();
+            if (discoveredTickers.Count > 0)
+            {
+                var verifyTasks = discoveredTickers.Take(4).Select(t => VerifyTickerLiveAsync(t));
+                var verified = await Task.WhenAll(verifyTasks);
+                foreach (var line in verified)
+                {
+                    if (!string.IsNullOrWhiteSpace(line)) verifiedQuotes.Add(line);
+                }
+            }
+
+            if (verifiedQuotes.Count > 0)
+            {
+                sb.AppendLine("\n**Exchange-Confirmed Live Quotes (Achest / Yahoo Finance):**");
+                foreach (var v in verifiedQuotes)
+                    sb.AppendLine($"- {v}");
+            }
+
             if (quotes.Count > 0)
             {
                 sb.AppendLine("\n**Live Yahoo Finance Listed Tickers / Instruments Found:**");
                 foreach (var q in quotes.Take(6))
                     sb.AppendLine($"- {q}");
             }
-            else
+            else if (verifiedQuotes.Count == 0)
             {
-                sb.AppendLine("\n**Live Yahoo Finance Ticker Lookup:** No direct listed ticker matched this exact query (verify before stating public/private status).");
+                sb.AppendLine("\n**Live Ticker Lookup:** No direct listed ticker matched this exact query (verify before stating public/private status).");
             }
 
             if (yNews.Count > 0)
@@ -723,6 +752,83 @@ Respond with a JSON object of tools to use:
             }
             catch { /* non-fatal live grounding fallback */ }
             return items;
+        }
+
+        private static List<string> ExtractCandidateTickers(string explicitSymbol, string query, List<string> gNews, List<WebSearchResult> cseResults)
+        {
+            var stopWords = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "USD", "USA", "IPO", "ETF", "SEC", "CEO", "CFO", "CTO", "GDP", "CPI", "FED", "NASA", "DOD", "FAA",
+                "UTC", "EST", "PST", "CNN", "BBC", "CNBC", "WSJ", "NYSE", "NASDAQ", "AI", "ML", "US", "UK", "EU", "UN"
+            };
+            var found = new List<string>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            void AddSym(string s)
+            {
+                s = s.Trim().ToUpperInvariant();
+                if (s.Length is >= 2 and <= 5 && !stopWords.Contains(s) && seen.Add(s))
+                    found.Add(s);
+            }
+
+            if (!string.IsNullOrWhiteSpace(explicitSymbol)) AddSym(explicitSymbol);
+
+            var blob = query + "\n" + string.Join("\n", gNews) + "\n" + string.Join("\n", cseResults.Select(r => $"{r.Title} {r.Snippet}"));
+            foreach (Match m in Regex.Matches(blob, @"(?:\(([A-Z]{2,5})\)|\b(?:NASDAQ|NYSE|Ticker|Symbol)[\s:]+([A-Z]{2,5})\b|\$([A-Z]{2,5})\b)"))
+            {
+                var sym = m.Groups[1].Success ? m.Groups[1].Value : (m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value);
+                AddSym(sym);
+            }
+            return found;
+        }
+
+        private async Task<string?> VerifyTickerLiveAsync(string ticker)
+        {
+            // 1. Try Achest unified market data API first
+            string? pricePart = null;
+            string source = "Yahoo Finance";
+            if (_achest != null)
+            {
+                try
+                {
+                    var aq = await _achest.GetQuoteAsync(ticker);
+                    if (aq != null && aq.Price > 0)
+                    {
+                        pricePart = $"${aq.Price:N2} ({aq.ChangePercent24h:+0.00;-0.00}%)";
+                        source = "Achest";
+                    }
+                }
+                catch { /* fall through to Yahoo */ }
+            }
+
+            // 2. Verify listing metadata via Yahoo Finance Search (short exact ticker query)
+            string? metaPart = null;
+            try
+            {
+                var (quotes, _) = await FetchYahooSearchAsync(ticker);
+                metaPart = quotes.FirstOrDefault(q => q.StartsWith($"**{ticker}**", StringComparison.OrdinalIgnoreCase));
+            }
+            catch { }
+
+            // 3. If Achest didn't return a price, try MarketDataService (which also tries Achest/Yahoo/Polygon)
+            if (pricePart == null)
+            {
+                try
+                {
+                    var md = await _marketDataService.GetMarketDataAsync(ticker);
+                    if (md != null && md.Price > 0)
+                    {
+                        pricePart = $"${md.Price:N2} ({md.ChangePercent24h:+0.00;-0.00}%)";
+                        source = "Live MarketData";
+                    }
+                }
+                catch { }
+            }
+
+            if (metaPart == null && pricePart == null) return null;
+            if (metaPart != null && pricePart != null) return $"{metaPart} | Live Price: **{pricePart}** (via {source})";
+            if (metaPart != null) return $"{metaPart} (exchange-confirmed)";
+            return $"**{ticker}** | Live Price: **{pricePart}** (via {source})";
         }
 
         private async Task<List<WebSearchResult>> SafeGoogleSearchAsync(string query)

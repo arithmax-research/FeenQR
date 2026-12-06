@@ -22,7 +22,7 @@ bin/
 **/logs/
 **/obj/**
 **/wwwroot/
-
+**/gloom-dist/
 
 # Deploy artifacts (generated on the CI runner; never committed)
 # deploy-hetzner.sh and .github/workflows/deploy.yml publish into ./publish/

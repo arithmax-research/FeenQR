@@ -9,7 +9,9 @@ using Microsoft.SemanticKernel.Connectors.Qdrant;
 using Microsoft.SemanticKernel.Connectors.OpenAI;
 using Qdrant.Client;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.AspNetCore.StaticFiles;
+using System.IO.Compression;
 using Server.Services;
 
 #pragma warning disable SKEXP0001 // Type is for evaluation purposes only and is subject to change or removal in future updates
@@ -43,6 +45,22 @@ builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(dpKeysDir));
 
 // Add services to the container
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+    options.Providers.Add<BrotliCompressionProvider>();
+    options.Providers.Add<GzipCompressionProvider>();
+    options.MimeTypes = ResponseCompressionDefaults.MimeTypes.Concat(new[]
+    {
+        "application/json",
+        "application/javascript",
+        "text/javascript",
+        "text/css",
+        "image/svg+xml"
+    });
+});
+builder.Services.Configure<BrotliCompressionProviderOptions>(o => o.Level = CompressionLevel.Fastest);
+builder.Services.Configure<GzipCompressionProviderOptions>(o => o.Level = CompressionLevel.Fastest);
 builder.Services.AddControllers()
     .AddJsonOptions(options =>
     {
@@ -458,14 +476,85 @@ else
     app.UseHsts();
 }
 
-// Serve FeenQR Gloom terminal bundle from gloom-dist
+// Serve FeenQR Gloom terminal bundle from gloom-dist (with pre-compressed .br/.gz + immutable caching)
 var gloomDistPath = Path.Combine(app.Environment.ContentRootPath, "gloom-dist");
 if (Directory.Exists(gloomDistPath))
 {
+    var gloomContentTypes = new FileExtensionContentTypeProvider();
+    gloomContentTypes.Mappings[".webmanifest"] = "application/manifest+json";
+    gloomContentTypes.Mappings[".woff2"] = "font/woff2";
+    gloomContentTypes.Mappings[".woff"] = "font/woff";
+
+    // Serve pre-compressed .br or .gz variants directly (zero runtime CPU overhead on Hetzner)
+    app.Use(async (context, next) =>
+    {
+        if (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method))
+        {
+            var reqPath = context.Request.Path.Value ?? "";
+            if (reqPath.StartsWith("/assets/", StringComparison.Ordinal) ||
+                reqPath.EndsWith(".webmanifest", StringComparison.OrdinalIgnoreCase))
+            {
+                var relPath = reqPath.TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
+                var fullPath = Path.GetFullPath(Path.Combine(gloomDistPath, relPath));
+                if (fullPath.StartsWith(gloomDistPath, StringComparison.Ordinal) &&
+                    gloomContentTypes.TryGetContentType(fullPath, out var origContentType))
+                {
+                    var acceptEncoding = context.Request.Headers.AcceptEncoding.ToString();
+                    string? encodedPath = null;
+                    string? encodingName = null;
+                    if (acceptEncoding.Contains("br", StringComparison.OrdinalIgnoreCase) && File.Exists(fullPath + ".br"))
+                    {
+                        encodedPath = fullPath + ".br";
+                        encodingName = "br";
+                    }
+                    else if (acceptEncoding.Contains("gzip", StringComparison.OrdinalIgnoreCase) && File.Exists(fullPath + ".gz"))
+                    {
+                        encodedPath = fullPath + ".gz";
+                        encodingName = "gzip";
+                    }
+
+                    if (encodedPath != null && encodingName != null)
+                    {
+                        var fi = new FileInfo(encodedPath);
+                        context.Response.Headers.ContentEncoding = encodingName;
+                        context.Response.Headers.Vary = "Accept-Encoding";
+                        context.Response.ContentType = origContentType;
+                        context.Response.ContentLength = fi.Length;
+                        if (reqPath.StartsWith("/assets/", StringComparison.Ordinal))
+                            context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+                        if (!HttpMethods.IsHead(context.Request.Method))
+                            await context.Response.SendFileAsync(encodedPath);
+                        return;
+                    }
+                }
+            }
+        }
+        await next();
+    });
+
     var gloomProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(gloomDistPath);
     app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = gloomProvider });
-    app.UseStaticFiles(new StaticFileOptions { FileProvider = gloomProvider });
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        FileProvider = gloomProvider,
+        ContentTypeProvider = gloomContentTypes,
+        OnPrepareResponse = ctx =>
+        {
+            var p = ctx.Context.Request.Path.Value ?? "";
+            if (p.StartsWith("/assets/", StringComparison.Ordinal) || p.StartsWith("/fonts/", StringComparison.Ordinal))
+            {
+                ctx.Context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+            }
+            else if (p.EndsWith(".html", StringComparison.OrdinalIgnoreCase) || p == "/")
+            {
+                ctx.Context.Response.Headers.CacheControl = "no-cache";
+            }
+        }
+    });
 }
+
+// Compress dynamic API JSON responses with Brotli/Gzip
+app.UseResponseCompression();
 
 // Configure static files with custom MIME types for Blazor WASM
 app.UseBlazorFrameworkFiles();

@@ -164,9 +164,10 @@ public sealed class QuantNotebookEngine
             var outputPath = Path.Combine(workDir, "output.json");
             var harnessPath = Path.Combine(workDir, "harness.py");
 
-            await File.WriteAllTextAsync(dataPath, JsonSerializer.Serialize(marketData, JsonOpts), Encoding.UTF8, ct);
-            await File.WriteAllTextAsync(userCodePath, req.Code, Encoding.UTF8, ct);
-            await File.WriteAllTextAsync(harnessPath, BuildPythonHarness(), Encoding.UTF8, ct);
+            var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+            await File.WriteAllTextAsync(dataPath, JsonSerializer.Serialize(marketData, JsonOpts), utf8NoBom, ct);
+            await File.WriteAllTextAsync(userCodePath, req.Code, utf8NoBom, ct);
+            await File.WriteAllTextAsync(harnessPath, BuildPythonHarness(), utf8NoBom, ct);
 
             var pythonExe = ResolvePythonExecutable();
             var psi = new ProcessStartInfo
@@ -560,9 +561,9 @@ class FeenQuantApi:
 
 def main():
     data_path, script_path, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
-    with open(data_path, "r", encoding="utf-8") as f:
+    with open(data_path, "r", encoding="utf-8-sig") as f:
         market_data = json.load(f)
-    with open(script_path, "r", encoding="utf-8") as f:
+    with open(script_path, "r", encoding="utf-8-sig") as f:
         source = f.read()
 
     feen = FeenQuantApi(market_data)
