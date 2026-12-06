@@ -51,7 +51,7 @@ RUN --mount=type=cache,target=/root/.nuget/packages,sharing=locked \
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 WORKDIR /app
 EXPOSE 8080
-ENV ASPNETCORE_URLS=http://+:8080
+ENV HTTP_PORTS=8080
 ENV ASPNETCORE_ENVIRONMENT=Production
 
 # ---- INSTALL PYTHON & DEPENDENCIES (cached; only rebuilds if this line changes) ----
@@ -89,8 +89,9 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 COPY --from=build /app/publish .
 COPY appsettings.json ./appsettings.json
 COPY Scripts/ ./Scripts/
+COPY WebApp/Server/gloom-dist/ ./gloom-dist/
 
-RUN mkdir -p /app/uploads /app/logs
+RUN mkdir -p /app/uploads /app/logs /app/logs/dp-keys
 COPY entrypoint.sh /usr/local/bin/feenqr-entrypoint.sh
 RUN chmod +x /usr/local/bin/feenqr-entrypoint.sh
 ENTRYPOINT ["/usr/local/bin/feenqr-entrypoint.sh"]

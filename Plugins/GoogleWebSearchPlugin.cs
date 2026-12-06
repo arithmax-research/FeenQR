@@ -44,9 +44,6 @@ namespace QuantResearchAgent.Plugins
 
                 _logger.LogInformation($"Searching Google for: {query}");
 
-                // Add delay to allow rate limits to reset from previous requests
-                await Task.Delay(2000); // Reduced from 10 seconds to 2 seconds
-
                 // Implement retry logic for rate limiting
                 GoogleSearchResponse? searchResponse = null;
                 bool success = false;

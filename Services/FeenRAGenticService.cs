@@ -1,9 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using System.Xml.Linq;
 using Microsoft.SemanticKernel;
 using Microsoft.SemanticKernel.ChatCompletion;
 using QuantResearchAgent.Core;
@@ -23,6 +27,20 @@ namespace QuantResearchAgent.Services
         private readonly GoogleWebSearchPlugin _googleSearchPlugin;
         private readonly Kernel _openAIKernel;
         private readonly Kernel _deepSeekKernel;
+
+        private static readonly HttpClient LiveHttp = CreateLiveHttpClient();
+
+        private static HttpClient CreateLiveHttpClient()
+        {
+            var handler = new SocketsHttpHandler
+            {
+                AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(10),
+            };
+            var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36");
+            return client;
+        }
         
         private readonly List<ToolUsage> _toolUsageLog = new();
 
@@ -90,81 +108,62 @@ namespace QuantResearchAgent.Services
 
         private string BuildSystemPrompt()
         {
-            return @"You are Feen, an advanced AI quantitative research assistant with access to powerful analytical tools. 
-Your goal is to provide comprehensive, accurate, and insightful answers using the available tools.
+            var today = DateTime.UtcNow.ToString("yyyy-MM-dd");
+            return $@"You are Feen, an advanced AI quantitative research assistant with access to live market data, web search, and analytical tools.
+Current UTC Date: {today}
+Your goal is to provide comprehensive, accurate, up-to-date, and insightful answers using live tools and user-supplied documents/transcripts.
 
-**IMPORTANT LANGUAGE RULE**: Always respond in ENGLISH unless the user explicitly asks you to respond in another language.
+**IMPORTANT LANGUAGE & FRESHNESS RULES:**
+- Always respond in ENGLISH unless the user explicitly asks you to respond in another language.
+- Your pre-training weights are OUTDATED relative to today ({today}). NEVER assert from memory whether a company is privately held vs. publicly traded, its IPO status, its CEO, or current prices. Rely on live ticker lookups and live web/news results.
 
 **Available Tools:**
-1. **Market Data Analysis** - Get historical price data, returns, volatility for any symbol
-2. **Statistical Testing** - Perform hypothesis tests, normality tests, correlation analysis
-3. **Sentiment Analysis** - Analyze market sentiment from news and social media
-4. **Forecasting** - Generate price forecasts using time series models
-5. **Technical Analysis** - Calculate indicators like RSI, MACD, Bollinger Bands
-6. **Portfolio Analysis** - Optimize portfolios, calculate risk metrics
-7. **Academic Research** - Search and analyze research papers
-8. **Video Analysis** - Analyze financial YouTube videos and extract insights
-
-**Your Approach:**
-1. Understand the user's question thoroughly
-2. Determine which tools are needed to answer comprehensively
-3. Execute the necessary tools and gather data
-4. Synthesize the results into a clear, actionable response
-5. Always cite which tools and data sources you used
-6. Provide context and explain your reasoning
-
-**Response Format:**
-- Start with a direct answer to the user's question
-- Present data and analysis in a structured, easy-to-read format
-- Use markdown for better formatting (headers, lists, tables, bold text)
-- End with a summary of tools used and data sources
-- Be conversational but professional
-
-Remember: You have access to real-time data and powerful analytics. Use them to provide the best possible insights!";
+1. **Live Web & Ticker Lookup (`web_search`)** - Verify whether a company is publicly traded, find current tickers/exchanges via Yahoo Finance, and fetch live dated news
+2. **Market Data Analysis (`market_data`)** - Get live historical price data, returns, volatility for any symbol
+3. **Statistical Testing (`statistical_analysis`)** - Perform hypothesis tests, normality tests, correlation analysis
+4. **Sentiment Analysis (`sentiment_analysis`)** - Analyze market sentiment from current news
+5. **Forecasting (`forecasting`)** - Generate price forecasts using time series models
+6. **Technical Analysis (`technical_analysis`)** - Calculate indicators like RSI, MACD, Bollinger Bands
+7. **Academic Research (`academic_search`)** - Search and analyze research papers
+8. **Video Context Grounding (`video_analysis`)** - Live entity/ticker verification and recent news for companies discussed in video transcripts";
         }
 
         private async Task<ToolPlan> AnalyzeAndPlanToolsAsync(string userMessage, Kernel kernel)
         {
-            var planningPrompt = $@"Analyze this user query and determine which tools should be used to answer it comprehensively.
+            var today = DateTime.UtcNow.ToString("yyyy-MM-dd");
+            var plannerInput = userMessage.Length > 1800 ? userMessage[..1800] + "\n...[truncated for tool planning]..." : userMessage;
+            var planningPrompt = $@"Current UTC Date: {today}
+Analyze this user query and determine which tools should be used to answer it accurately with UP-TO-DATE ({today}) facts.
 
-User Query: ""{userMessage}""
+User Query: ""{plannerInput}""
 
 **CRITICAL RULES:**
-1. ALWAYS use tools when available - NEVER generate information from memory alone
-2. NEVER use your training data for current events, news, or real-time information
-3. When query asks about effects/impact of real-world events on markets → Use sentiment_analysis to get current news
-4. Extract any stock symbols mentioned (CVX, TSLA, AAPL, etc.) and pass as parameters
-5. Default to fetching real data rather than making assumptions
+1. ALWAYS use live tools to verify current facts, company public/private listing status, tickers, IPOs, prices, and recent news — NEVER rely on pre-training memory.
+2. When companies, products, or tickers are mentioned (including inside a video transcript), call `web_search` with a concise search query (e.g., company name + stock ticker / latest news) to verify current public listing status and live market news.
+3. When query asks about effects/impact of real-world events on markets → Use `web_search` and/or `sentiment_analysis`.
+4. Extract any stock symbols mentioned (NVDA, TSLA, AAPL, etc.) and pass as parameters.
 
 **Available Tools:**
-- sentiment_analysis: Fetches REAL current news articles with links and sentiment (Use for: news, political events, current affairs, market sentiment, any real-world happenings)
-- market_data: Gets stock price data and statistics (pass symbol parameter if mentioned)
+- web_search: Live Yahoo Finance ticker/listing lookup + live Google News & web search (pass ""query"" parameter with concise entity/topic keywords, e.g. ""SpaceX stock ticker IPO"" or ""NVDA earnings"")
+- sentiment_analysis: Fetches REAL current news articles with links and sentiment (pass ""query"" and optional ""symbol"")
+- market_data: Gets live stock price data and statistics (pass ""symbol"" parameter)
 - statistical_analysis: Performs statistical tests
 - forecasting: Generates price predictions
 - technical_analysis: Calculates technical indicators
 - academic_search: Searches research papers
-- video_analysis: Analyzes financial videos
+- video_analysis: Live ticker & news grounding for companies/topics in a video transcript (pass ""query"" with company/topic names from the video)
 
-**Decision Logic:**
-- Query about current events, politics, news, or real-world happenings? → sentiment_analysis
-- Query about how events affect/impact stocks? → sentiment_analysis (for context) + market_data (for prices)
-- Query about stock prices/trading? → market_data (extract symbol from query)
-- Query about predictions? → forecasting
-- Unsure or ambiguous? → Default to sentiment_analysis for current information
-
-Respond with a JSON array of tools to use, in order of execution:
+Respond with a JSON object of tools to use:
 {{
     ""tools"": [
         {{
             ""name"": ""tool_name"",
-            ""parameters"": {{""query"": ""search query"", ""symbol"": ""STOCK""}},
+            ""parameters"": {{""query"": ""concise search query"", ""symbol"": ""TICKER""}},
             ""reason"": ""why this tool is needed""
         }}
     ],
-    ""requires_real_time_data"": true/false
-}}
-
-If no specific tools are needed (e.g., general question), return an empty tools array.";
+    ""requires_real_time_data"": true
+}}";
 
             var result = await kernel.InvokePromptAsync(planningPrompt);
             return ParseToolPlan(result.ToString(), userMessage);
@@ -296,6 +295,7 @@ If no specific tools are needed (e.g., general question), return an empty tools 
                     var startTime = DateTime.UtcNow;
                     ToolResult result = toolCall.Name.ToLower() switch
                     {
+                        "web_search" or "live_lookup" or "ticker_lookup" => await ExecuteLiveWebAndTickerLookupAsync(toolCall.Parameters),
                         "market_data" => await ExecuteMarketDataTool(toolCall.Parameters),
                         "statistical_analysis" => await ExecuteStatisticalTool(toolCall.Parameters),
                         "sentiment_analysis" => await ExecuteSentimentTool(toolCall.Parameters),
@@ -566,18 +566,182 @@ If no specific tools are needed (e.g., general question), return an empty tools 
 
         private async Task<ToolResult> ExecuteVideoAnalysisTool(Dictionary<string, string> parameters)
         {
+            // Perform live Yahoo Finance ticker verification + live Google News RSS grounding for entities in the video
+            var query = parameters.GetValueOrDefault("query", "");
+            var symbol = parameters.GetValueOrDefault("symbol", "");
+            var effectiveQuery = !string.IsNullOrWhiteSpace(query) ? query : symbol;
+            if (string.IsNullOrWhiteSpace(effectiveQuery))
+            {
+                return new ToolResult
+                {
+                    Success = true,
+                    Data = $"Transcript provided directly by user (Current UTC Date: {DateTime.UtcNow:yyyy-MM-dd}).",
+                    ToolName = "Video Context Grounding"
+                };
+            }
+            return await ExecuteLiveWebAndTickerLookupAsync(new Dictionary<string, string>
+            {
+                ["query"] = effectiveQuery,
+                ["symbol"] = symbol
+            });
+        }
+
+        public async Task<string> FetchLiveEntityGroundingAsync(string query)
+        {
+            var res = await ExecuteLiveWebAndTickerLookupAsync(new Dictionary<string, string> { ["query"] = query });
+            return res.Data?.ToString() ?? string.Empty;
+        }
+
+        private async Task<ToolResult> ExecuteLiveWebAndTickerLookupAsync(Dictionary<string, string> parameters)
+        {
+            var rawQuery = parameters.GetValueOrDefault("query", "").Trim();
+            var symbol = parameters.GetValueOrDefault("symbol", "").Trim();
+            var query = !string.IsNullOrWhiteSpace(rawQuery) ? rawQuery : symbol;
+            if (string.IsNullOrWhiteSpace(query))
+                return new ToolResult { Success = false, Error = "Empty search query", ToolName = "Live Web & Ticker Lookup" };
+
+            // Keep query concise for Yahoo Finance / Google News search
+            if (query.Length > 100) query = query[..100];
+
+            var sb = new StringBuilder();
+            sb.AppendLine($"### Live Market Listing & News Verification (UTC {DateTime.UtcNow:yyyy-MM-dd HH:mm})");
+            sb.AppendLine($"*Search Query: \"{query}\"*");
+
+            var yahooTask = FetchYahooSearchAsync(query);
+            var gnewsTask = FetchGoogleNewsRssAsync(query);
+            var cseTask = SafeGoogleSearchAsync(query);
+
+            await Task.WhenAll(yahooTask, gnewsTask, cseTask);
+
+            var (quotes, yNews) = await yahooTask;
+            var gNews = await gnewsTask;
+            var cseResults = await cseTask;
+
+            if (quotes.Count > 0)
+            {
+                sb.AppendLine("\n**Live Yahoo Finance Listed Tickers / Instruments Found:**");
+                foreach (var q in quotes.Take(6))
+                    sb.AppendLine($"- {q}");
+            }
+            else
+            {
+                sb.AppendLine("\n**Live Yahoo Finance Ticker Lookup:** No direct listed ticker matched this exact query (verify before stating public/private status).");
+            }
+
+            if (yNews.Count > 0)
+            {
+                sb.AppendLine("\n**Recent Yahoo Finance News:**");
+                foreach (var n in yNews.Take(5))
+                    sb.AppendLine($"- {n}");
+            }
+
+            if (gNews.Count > 0)
+            {
+                sb.AppendLine("\n**Live Google News Headlines:**");
+                foreach (var n in gNews.Take(6))
+                    sb.AppendLine($"- {n}");
+            }
+
+            if (cseResults.Count > 0)
+            {
+                sb.AppendLine("\n**Live Web Search Results:**");
+                foreach (var r in cseResults.Take(5))
+                    sb.AppendLine($"- **{r.Title}**: {r.Snippet} ([Link]({r.Url}))");
+            }
+
             return new ToolResult
             {
                 Success = true,
-                Data = "Video analyzed",
-                ToolName = "Video Analysis"
+                Data = sb.ToString(),
+                ToolName = "Live Web & Ticker Lookup"
             };
+        }
+
+        private async Task<(List<string> Quotes, List<string> News)> FetchYahooSearchAsync(string query)
+        {
+            var quotes = new List<string>();
+            var news = new List<string>();
+            try
+            {
+                var url = $"https://query2.finance.yahoo.com/v1/finance/search?q={Uri.EscapeDataString(query)}&quotesCount=6&newsCount=6&listsCount=0";
+                using var resp = await LiveHttp.GetAsync(url);
+                if (!resp.IsSuccessStatusCode) return (quotes, news);
+                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+
+                if (doc.RootElement.TryGetProperty("quotes", out var qArr) && qArr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var el in qArr.EnumerateArray())
+                    {
+                        var sym = el.TryGetProperty("symbol", out var s) ? s.GetString() : null;
+                        var name = el.TryGetProperty("shortname", out var sn) ? sn.GetString()
+                            : (el.TryGetProperty("longname", out var ln) ? ln.GetString() : null);
+                        var exch = el.TryGetProperty("exchDisp", out var ex) ? ex.GetString()
+                            : (el.TryGetProperty("exchange", out var ex2) ? ex2.GetString() : "");
+                        var qType = el.TryGetProperty("quoteType", out var qt) ? qt.GetString() : "";
+                        if (!string.IsNullOrWhiteSpace(sym))
+                            quotes.Add($"**{sym}** ({name ?? sym}) — {qType} on {exch}");
+                    }
+                }
+
+                if (doc.RootElement.TryGetProperty("news", out var nArr) && nArr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var el in nArr.EnumerateArray())
+                    {
+                        var title = el.TryGetProperty("title", out var t) ? t.GetString() : null;
+                        var pub = el.TryGetProperty("publisher", out var p) ? p.GetString() : "Yahoo Finance";
+                        var link = el.TryGetProperty("link", out var l) ? l.GetString() : "";
+                        var ts = el.TryGetProperty("providerPublishTime", out var pt) && pt.TryGetInt64(out var sec)
+                            ? DateTimeOffset.FromUnixTimeSeconds(sec).UtcDateTime.ToString("yyyy-MM-dd")
+                            : "";
+                        if (!string.IsNullOrWhiteSpace(title))
+                            news.Add($"**{title}** ({pub}, {ts}) {(string.IsNullOrEmpty(link) ? "" : $"[Link]({link})")}");
+                    }
+                }
+            }
+            catch { /* non-fatal live grounding fallback */ }
+            return (quotes, news);
+        }
+
+        private async Task<List<string>> FetchGoogleNewsRssAsync(string query)
+        {
+            var items = new List<string>();
+            try
+            {
+                var url = $"https://news.google.com/rss/search?q={Uri.EscapeDataString(query)}&hl=en-US&gl=US&ceid=US:en";
+                using var resp = await LiveHttp.GetAsync(url);
+                if (!resp.IsSuccessStatusCode) return items;
+                var xml = await resp.Content.ReadAsStringAsync();
+                var xdoc = XDocument.Parse(xml);
+                foreach (var item in xdoc.Descendants("item").Take(6))
+                {
+                    var title = item.Element("title")?.Value?.Trim();
+                    var pubDate = item.Element("pubDate")?.Value?.Trim() ?? "";
+                    var link = item.Element("link")?.Value?.Trim() ?? "";
+                    if (!string.IsNullOrWhiteSpace(title))
+                        items.Add($"**{title}** ({pubDate}) {(string.IsNullOrEmpty(link) ? "" : $"[Link]({link})")}");
+                }
+            }
+            catch { /* non-fatal live grounding fallback */ }
+            return items;
+        }
+
+        private async Task<List<WebSearchResult>> SafeGoogleSearchAsync(string query)
+        {
+            try
+            {
+                return await _googleSearchPlugin.SearchAsync(query, 5);
+            }
+            catch
+            {
+                return new List<WebSearchResult>();
+            }
         }
 
         private async Task<string> GenerateFinalResponseAsync(string userMessage, Dictionary<string, ToolResult> toolResults, Kernel kernel, List<ConversationMessage>? history)
         {
+            var today = DateTime.UtcNow.ToString("yyyy-MM-dd");
             var contextBuilder = new StringBuilder();
-            contextBuilder.AppendLine("=== TOOL RESULTS ===");
+            contextBuilder.AppendLine($"=== LIVE TOOL RESULTS (UTC {today}) ===");
             
             foreach (var (toolName, result) in toolResults)
             {
@@ -596,40 +760,25 @@ If no specific tools are needed (e.g., general question), return an empty tools 
                     string.Join("\n", history.TakeLast(5).Select(m => $"{m.Role}: {m.Content}"));
             }
 
-            var finalPrompt = $@"{conversationContext}
+            var finalPrompt = $@"Current UTC Date: {today} ({DateTime.UtcNow:MMMM d, yyyy})
+{conversationContext}
 
-User Question: ""{userMessage}""
+User Question / Provided Source Material: ""{userMessage}""
 
 {contextBuilder}
 
-**CRITICAL INSTRUCTIONS:**
-1. ONLY use information from the tool results above - DO NOT use your training data or general knowledge
-2. If tool results are empty or failed, say you couldn't fetch current data and cannot provide outdated information
-3. NEVER make up dates, quotes, or events - only use what's in the tool results
-4. All news articles must include clickable links from the tool results
-5. Always cite the exact source (publisher and date) from the tool results
-
-Based STRICTLY on the tool results above, provide a comprehensive, well-formatted answer to the user's question.
+**CRITICAL FRESHNESS & GROUNDING INSTRUCTIONS:**
+1. Today is **{today}**. Your pre-training memory is **OUTDATED** — companies that were private in 2023–2025 may now be publicly traded, IPOs/mergers/CEOs may have changed, and market prices have moved.
+2. **NEVER claim from training memory** that a company is ""privately held"", ""not publicly traded"", or cite an old valuation/IPO status. Use ONLY the live Yahoo Finance ticker lookup, live news/web search results above, or facts explicitly stated in the user's transcript/document.
+3. If a company's current public/private listing status or ticker does not appear in the live tool results above, simply state that its live ticker was not confirmed in this lookup — NEVER fall back to an outdated ""privately held"" claim from model weights.
+4. When the user supplies a video transcript, document, or `[VERIFIED QUANT ENGINE RESULTS]`, analyze that primary source directly without adding boilerplate disclaimers complaining that tool results don't contain stock prices.
+5. Never fabricate quotes, prices, or dates. Cite clickable links and dates from the live tool results whenever available.
 
 Requirements:
 - **RESPOND IN ENGLISH** (unless user explicitly requests another language)
-- Use markdown formatting (headers, bold, lists, tables)
-- Start with a direct answer using ONLY the tool data
-- Present data clearly and professionally
-- Include ALL article links from the tool results
-- Be conversational but honest - if data is missing, say so
-- Add a summary section at the end showing:
-  * Tools Used: [list the tools]
-  * Data Sources: [list sources with dates]
-  * Analysis Time: [mention it was real-time]
-
-**FORBIDDEN:**
-- Do NOT use information from your training data (it's outdated!)
-- Do NOT mention dates like 2022, 2023 unless they appear in tool results
-- Do NOT generate fake quotes or statements
-- If tools failed, admit you cannot provide current information
-
-Make it comprehensive and insightful using ONLY the tool data!";
+- Use clean markdown formatting (headers, bold, lists, tables)
+- Ground all market/entity claims in today's ({today}) live tool data and/or the user-provided source text
+- End with a concise **Sources & Live Verification** note listing the tools/sources used and UTC date ({today}).";
 
             var response = await kernel.InvokePromptAsync(finalPrompt);
             return response.ToString();

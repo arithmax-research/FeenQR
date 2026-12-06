@@ -37,15 +37,19 @@ services:
         source: ./Scripts
         target: /app/Scripts
       - type: bind
+        source: ./WebApp/Server/gloom-dist
+        target: /app/gloom-dist
+        read_only: true
+      - type: bind
         source: ./vpn
         target: /app/vpn
         read_only: true
     environment:
-      VPN_ENABLED: "true"
+      VPN_ENABLED: "${VPN_ENABLED:-true}"
       VPN_DIR: /app/vpn
       # Use DNS pushed by the VPN, while preserving Docker's resolver first
       # so compose service names such as "qdrant" still resolve.
-      VPN_SET_DNS: "true"
+      VPN_SET_DNS: "${VPN_SET_DNS:-true}"
     # The TUN node is created by entrypoint.sh. Keep these capabilities scoped
     # to feenqr-web only; do not use network_mode: host and do not start
     # OpenVPN on the Docker host. If an older engine rejects

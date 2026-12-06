@@ -11,7 +11,7 @@ namespace QuantResearchAgent.Controllers
     /// News Pipeline API - dual source (NewsAPI + yfinance) with newspaper3k scraping
     /// </summary>
     [ApiController]
-    [Route("api/news")]
+    [Route("api/news-pipeline")]
     public class NewsPipelineController : ControllerBase
     {
         private readonly INewsPipelineService _pipelineService;

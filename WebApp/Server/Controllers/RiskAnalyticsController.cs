@@ -15,6 +15,7 @@ namespace Server.Controllers
         private readonly CounterpartyRiskService _counterpartyRiskService;
         private readonly RiskManagementService _riskManagementService;
         private readonly PortfolioService _portfolioService;
+        private readonly MarketDataService _marketDataService;
 
         public RiskAnalyticsController(
             ILogger<RiskAnalyticsController> logger,
@@ -22,7 +23,8 @@ namespace Server.Controllers
             AdvancedRiskAnalyticsService advancedRiskAnalyticsService,
             CounterpartyRiskService counterpartyRiskService,
             RiskManagementService riskManagementService,
-            PortfolioService portfolioService)
+            PortfolioService portfolioService,
+            MarketDataService marketDataService)
         {
             _logger = logger;
             _advancedRiskService = advancedRiskService;
@@ -30,6 +32,7 @@ namespace Server.Controllers
             _counterpartyRiskService = counterpartyRiskService;
             _riskManagementService = riskManagementService;
             _portfolioService = portfolioService;
+            _marketDataService = marketDataService;
         }
 
         /// <summary>
@@ -47,6 +50,7 @@ namespace Server.Controllers
                 var metrics = await _portfolioService.CalculateMetricsAsync();
                 var riskAssessment = await _riskManagementService.AssessPortfolioRiskAsync();
 
+                var (realBeta, realAlpha) = await ComputePortfolioBetaAlphaVsSpyAsync(positions);
                 var response = new
                 {
                     type = "risk-metrics",
@@ -56,8 +60,8 @@ namespace Server.Controllers
                         volatility = metrics.Volatility,
                         sharpeRatio = metrics.SharpeRatio,
                         maxDrawdown = metrics.MaxDrawdown,
-                        beta = 1.0, // Placeholder
-                        alpha = 0.0, // Placeholder
+                        beta = realBeta,
+                        alpha = realAlpha,
                     },
                     riskLevel = DetermineRiskLevel(metrics.Volatility, metrics.MaxDrawdown),
                     assessment = riskAssessment,
@@ -526,15 +530,20 @@ namespace Server.Controllers
                 var cvarResult = await _advancedRiskAnalyticsService.CalculateCVaRAsync(
                     symbols, confidenceLevel, lookbackDays);
 
-                // Get historical data for tail analysis
+                // Get real live historical returns for tail analysis
                 var tailEvents = new List<object>();
+                var pooledReturns = new List<double>();
                 foreach (var symbol in symbols)
                 {
-                    var historicalData = await GetHistoricalReturns(symbol, lookbackDays * 2);
+                    var historicalData = await GetHistoricalReturns(symbol, Math.Max(252, lookbackDays * 2));
+                    pooledReturns.AddRange(historicalData);
+                    if (historicalData.Count == 0) continue;
+
                     var extremeEvents = historicalData
-                        .Where(r => r < -0.05) // Events with >5% loss
+                        .Where(r => r < -0.04) // Real >4% single-day drawdown events
                         .OrderBy(r => r)
                         .Take(10)
+                        .Select(r => Math.Round(r, 4))
                         .ToList();
 
                     if (extremeEvents.Any())
@@ -543,11 +552,14 @@ namespace Server.Controllers
                         {
                             symbol = symbol,
                             extremeEvents = extremeEvents,
-                            frequency = (double)extremeEvents.Count / historicalData.Count,
-                            avgTailLoss = extremeEvents.Average()
+                            frequency = Math.Round((double)extremeEvents.Count / historicalData.Count, 4),
+                            avgTailLoss = Math.Round(extremeEvents.Average(), 4)
                         });
                     }
                 }
+
+                double hillTailIndex = CalculateHillTailIndex(pooledReturns);
+                double empiricalBlackSwanProb = CalculateEmpiricalBlackSwanProbability(pooledReturns);
 
                 var response = new
                 {
@@ -560,13 +572,13 @@ namespace Server.Controllers
                         cvar99 = cvarResult.CVaR,
                         var99 = cvarResult.VaR,
                         expectedShortfall = cvarResult.ExpectedShortfall,
-                        tailIndex = CalculateTailIndex(symbols, lookbackDays)
+                        tailIndex = hillTailIndex
                     },
                     extremeEvents = tailEvents,
                     analysis = new
                     {
                         tailRiskLevel = DetermineTailRiskLevel((double)cvarResult.CVaR),
-                        blackSwanProbability = CalculateBlackSwanProbability((double)cvarResult.CVaR),
+                        blackSwanProbability = empiricalBlackSwanProb,
                         stressResilience = (double)cvarResult.CVaR < 0.15 ? "Strong" : 
                                           (double)cvarResult.CVaR < 0.25 ? "Moderate" : "Weak",
                         recommendations = GenerateTailRiskRecommendations((double)cvarResult.CVaR)
@@ -666,12 +678,62 @@ namespace Server.Controllers
 
         private async Task<List<double>> GetHistoricalReturns(string symbol, int days)
         {
-            var data = await _portfolioService.GetPositionsAsync();
-            // Simplified - would normally fetch actual historical data
-            var random = new Random(symbol.GetHashCode());
-            return Enumerable.Range(0, days)
-                .Select(_ => (random.NextDouble() - 0.5) * 0.1) // -5% to +5% returns
-                .ToList();
+            var bars = await _marketDataService.GetHistoricalDataAsync(symbol, Math.Clamp(days + 5, 60, 1260));
+            if (bars == null || bars.Count < 2) return new List<double>();
+            var ordered = bars.OrderBy(b => b.Timestamp).ToList();
+            var returns = new List<double>(ordered.Count - 1);
+            for (int i = 1; i < ordered.Count; i++)
+            {
+                double prev = (double)(ordered[i - 1].Close > 0 ? ordered[i - 1].Close : ordered[i - 1].Price);
+                double curr = (double)(ordered[i].Close > 0 ? ordered[i].Close : ordered[i].Price);
+                if (prev > 0 && curr > 0)
+                    returns.Add((curr / prev) - 1.0);
+            }
+            return returns;
+        }
+
+        private async Task<(double Beta, double Alpha)> ComputePortfolioBetaAlphaVsSpyAsync(List<Position> positions)
+        {
+            try
+            {
+                if (positions == null || positions.Count == 0) return (0.0, 0.0);
+                var spyRets = await GetHistoricalReturns("SPY", 252);
+                if (spyRets.Count < 30) return (0.0, 0.0);
+
+                var totalVal = positions.Sum(p => Math.Abs((double)(p.Quantity * (p.CurrentPrice > 0 ? p.CurrentPrice : p.AveragePrice))));
+                if (totalVal <= 0) return (0.0, 0.0);
+
+                var weightedRets = new double[spyRets.Count];
+                double appliedW = 0.0;
+                foreach (var pos in positions.Take(15))
+                {
+                    var r = await GetHistoricalReturns(pos.Symbol, 252);
+                    if (r.Count < 30) continue;
+                    double w = Math.Abs((double)(pos.Quantity * (pos.CurrentPrice > 0 ? pos.CurrentPrice : pos.AveragePrice))) / totalVal;
+                    int len = Math.Min(r.Count, spyRets.Count);
+                    for (int i = 0; i < len; i++)
+                        weightedRets[spyRets.Count - len + i] += w * r[r.Count - len + i];
+                    appliedW += w;
+                }
+                if (appliedW <= 0) return (0.0, 0.0);
+
+                double meanM = spyRets.Average();
+                double meanP = weightedRets.Average();
+                double cov = 0.0, varM = 0.0;
+                for (int i = 0; i < spyRets.Count; i++)
+                {
+                    double dm = spyRets[i] - meanM;
+                    cov += dm * (weightedRets[i] - meanP);
+                    varM += dm * dm;
+                }
+                double beta = varM > 1e-14 ? cov / varM : 0.0;
+                double alphaAnn = (meanP - beta * meanM) * 252.0;
+                return (Math.Round(beta, 3), Math.Round(alphaAnn, 4));
+            }
+            catch
+            {
+                return (0.0, 0.0);
+            }
         }
 
         private string DetermineRiskLevel(double volatility, double maxDrawdown)
@@ -810,18 +872,43 @@ namespace Server.Controllers
             return values.Sum(v => Math.Pow(v - mean, 2)) / values.Length;
         }
 
-        private double CalculateTailIndex(List<string> symbols, int lookbackDays)
+        /// <summary>
+        /// Hill estimator of the left-tail power-law exponent alpha on real historical negative returns.
+        /// Lower alpha (2-3) indicates heavier fat tails; higher alpha (>5) indicates thinner Gaussian-like tails.
+        /// </summary>
+        private static double CalculateHillTailIndex(List<double> returns)
         {
-            // Simplified tail index calculation
-            // In production, would use Hill estimator or similar
-            return 3.0; // Placeholder value
+            var losses = returns
+                .Where(r => r < 0)
+                .Select(Math.Abs)
+                .OrderByDescending(x => x)
+                .ToList();
+
+            if (losses.Count < 10) return 0.0;
+            int k = Math.Clamp((int)Math.Floor(losses.Count * 0.10), 5, losses.Count - 1);
+            double threshold = losses[k];
+            if (threshold <= 1e-9) return 0.0;
+
+            double sumLog = 0.0;
+            for (int i = 0; i < k; i++)
+                sumLog += Math.Log(losses[i] / threshold);
+
+            if (sumLog <= 1e-9) return 0.0;
+            double alpha = k / sumLog;
+            return Math.Round(Math.Clamp(alpha, 0.5, 15.0), 2);
         }
 
-        private double CalculateBlackSwanProbability(double cvar99)
+        /// <summary>
+        /// Empirical probability of a >= 3-sigma single-day downside shock from observed returns.
+        /// </summary>
+        private static double CalculateEmpiricalBlackSwanProbability(List<double> returns)
         {
-            // Simplified probability estimation
-            return Math.Abs(cvar99) > 0.20 ? 0.05 : 
-                   Math.Abs(cvar99) > 0.15 ? 0.02 : 0.01;
+            if (returns.Count < 20) return 0.0;
+            double mean = returns.Average();
+            double sd = Math.Sqrt(returns.Sum(r => Math.Pow(r - mean, 2)) / Math.Max(1, returns.Count - 1));
+            if (sd <= 1e-9) return 0.0;
+            int shocks = returns.Count(r => r <= mean - 3.0 * sd);
+            return Math.Round((double)shocks / returns.Count, 4);
         }
     }
 

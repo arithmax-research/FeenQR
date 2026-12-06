@@ -6,15 +6,13 @@
 
 <style>
     .market-dashboard {
-        position: fixed;
-        left: var(--sidebar-offset, 280px);
-        top: 0;
-        right: 0;
-        bottom: 0;
-        background: #0f0f0f;
+        width: 100%;
+        min-height: 100vh;
+        background: var(--mud-palette-background);
+        color: var(--mud-palette-text-primary);
         overflow-y: auto;
         overflow-x: hidden;
-        padding: 24px;
+        padding: 16px;
         box-sizing: border-box;
     }
 
@@ -27,10 +25,11 @@
     }
 
     .ticker-tape-header {
-        margin-bottom: 24px;
+        margin-bottom: 16px;
         padding: 0;
-        background: rgba(18, 18, 18, 0.95);
-        border-radius: 8px;
+        background: var(--mud-palette-surface);
+        border: 1px solid var(--mud-palette-lines-default);
+        border-radius: 6px;
         min-height: 60px;
     }
 
@@ -51,25 +50,25 @@
     }
 
     .exchange-selector label {
-        color: #fff;
+        color: var(--mud-palette-text-primary);
         margin: 0;
         font-weight: 500;
-        font-size: 15px;
+        font-size: 14px;
     }
 
     .exchange-selector select {
-        padding: 8px 12px;
-        background: #1a1a1a;
-        color: #fff;
-        border: 1px solid #333;
+        padding: 6px 12px;
+        background: var(--mud-palette-background);
+        color: var(--mud-palette-text-primary);
+        border: 1px solid var(--mud-palette-lines-default);
         border-radius: 4px;
-        font-size: 14px;
+        font-size: 13px;
         min-width: 180px;
     }
 
     .exchange-selector select:focus {
         outline: none;
-        border-color: #2962ff;
+        border-color: var(--mud-palette-primary);
     }
 
     .ticker-tape-container {
@@ -81,14 +80,15 @@
     .widgets-grid {
         display: grid;
         grid-template-columns: repeat(2, 1fr);
-        gap: 24px;
-        margin-bottom: 24px;
+        gap: 16px;
+        margin-bottom: 16px;
     }
 
     .widget-container {
-        background: rgba(18, 18, 18, 0.95);
-        border-radius: 8px;
-        padding: 20px;
+        background: var(--mud-palette-surface);
+        border: 1px solid var(--mud-palette-lines-default);
+        border-radius: 6px;
+        padding: 16px;
         min-height: 600px;
         display: flex;
         flex-direction: column;
@@ -127,33 +127,33 @@
     }
 
     .widget-title {
-        color: #fff;
-        font-size: 18px;
+        color: var(--mud-palette-text-primary);
+        font-size: 15px;
         font-weight: 600;
-        margin: 0 0 16px 0;
-        padding-bottom: 12px;
-        border-bottom: 1px solid #333;
+        margin: 0 0 12px 0;
+        padding-bottom: 10px;
+        border-bottom: 1px solid var(--mud-palette-lines-default);
     }
 
     .tradingview-widget-container {
         flex: 1;
         position: relative;
         min-height: 420px;
-        background: #0f0f0f;
+        background: var(--mud-palette-background);
     }
 
     .tradingview-widget-container__widget {
         height: 100%;
-        background: #0f0f0f;
+        background: var(--mud-palette-background);
     }
 
     #marketSummaryWidget {
         min-height: 120px;
-        background: #0f0f0f;
+        background: var(--mud-palette-background);
     }
 
     #economicMapWidget {
-        background: #0f0f0f;
+        background: var(--mud-palette-background);
     }
 
     #forexScreener,

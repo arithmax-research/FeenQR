@@ -30,6 +30,7 @@ public class YouTubeAnalysisService
     private readonly string _openAiApiKey;
     private readonly IWebSearchPlugin _webSearchPlugin;
     private readonly IFinancialDataPlugin _financialDataPlugin;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> TranscriptCache = new(StringComparer.Ordinal);
 
     // Quantopian channel ID and common finance YouTube channels
     private const string QUANTOPIAN_CHANNEL_ID = "UC606MUq45P3zFLa4VGKbxfw";
@@ -355,6 +356,12 @@ public class YouTubeAnalysisService
 
     private async Task<string> FetchTranscriptWithYtDlpAsync(string videoId)
     {
+        if (TranscriptCache.TryGetValue(videoId, out var cached) && !string.IsNullOrWhiteSpace(cached))
+        {
+            _logger.LogInformation("Returning cached transcript for video {VideoId} ({Length} chars)", videoId, cached.Length);
+            return cached;
+        }
+
         try
         {
             // Try multiple possible script locations
@@ -393,22 +400,29 @@ public class YouTubeAnalysisService
             };
 
             process.Start();
-            var output = await process.StandardOutput.ReadToEndAsync();
-            var error = await process.StandardError.ReadToEndAsync();
+            var outputTask = process.StandardOutput.ReadToEndAsync();
+            var errorTask = process.StandardError.ReadToEndAsync();
             await process.WaitForExitAsync();
+            var output = await outputTask;
+            var error = await errorTask;
 
             if (!string.IsNullOrEmpty(error))
             {
                 _logger.LogWarning("yt-dlp stderr: {Error}", error);
             }
 
-            if (process.ExitCode == 0)
+            if (process.ExitCode == 0 && !string.IsNullOrWhiteSpace(output))
             {
                 var result = JsonSerializer.Deserialize<PythonTranscriptResult>(output);
                 if (result?.Success == true && !string.IsNullOrEmpty(result.Transcript))
                 {
                     _logger.LogInformation("Successfully fetched transcript using yt-dlp ({Length} chars)", result.Length);
+                    TranscriptCache[videoId] = result.Transcript;
                     return result.Transcript;
+                }
+                if (!string.IsNullOrWhiteSpace(result?.Error))
+                {
+                    _logger.LogWarning("Transcript script failed for {VideoId}: {Error}", videoId, result.Error);
                 }
             }
 

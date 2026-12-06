@@ -1,126 +1,199 @@
 #!/usr/bin/env python3
 """
-YouTube Transcript Fetcher using yt-dlp
+YouTube Transcript Fetcher using yt-dlp (android/ios Innertube + web fallback,
+manual + auto subs, json3 + vtt parsing) with youtube-transcript-api fallback.
 """
 
-import sys
+import glob
+import html
 import json
-import subprocess
-import tempfile
 import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
 
 
-def get_transcript(video_id):
-    """
-    Get transcript for a YouTube video using yt-dlp
+def _parse_json3(path: str) -> str:
+    with open(path, "r", encoding="utf-8") as f:
+        subtitle_data = json.load(f)
+    parts = []
+    for event in subtitle_data.get("events", []):
+        for seg in event.get("segs", []):
+            txt = seg.get("utf8", "").replace("\n", " ").strip()
+            if txt:
+                parts.append(txt)
+    return re.sub(r"\s+", " ", " ".join(parts)).strip()
 
-    Args:
-        video_id: YouTube video ID (11 characters)
 
-    Returns:
-        dict with transcript data or error
-    """
-    try:
-        video_url = f"https://www.youtube.com/watch?v={video_id}"
+def _parse_vtt(path: str) -> str:
+    with open(path, "r", encoding="utf-8", errors="ignore") as f:
+        raw = f.read()
+    lines = []
+    seen_last = ""
+    for line in raw.splitlines():
+        s = line.strip()
+        if (
+            not s
+            or s.startswith("WEBVTT")
+            or s.startswith("Kind:")
+            or s.startswith("Language:")
+            or "-->" in s
+            or s.isdigit()
+        ):
+            continue
+        s = re.sub(r"<[^>]+>", "", s)
+        s = html.unescape(s).strip()
+        if s and s != seen_last:
+            lines.append(s)
+            seen_last = s
+    return re.sub(r"\s+", " ", " ".join(lines)).strip()
 
-        # Path to cookies file (shared volume on EC2, or local fallback)
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        cookies_file = os.path.join(script_dir, "youtube_cookies.txt")
 
-        # Use yt-dlp to get subtitles
+def _extract_from_tmpdir(tmpdir: str, video_id: str) -> str:
+    for ext, parser in (("json3", _parse_json3), ("vtt", _parse_vtt)):
+        matches = sorted(glob.glob(os.path.join(tmpdir, f"{video_id}*.{ext}")))
+        for m in matches:
+            try:
+                text = parser(m)
+                if len(text) > 20:
+                    return text
+            except Exception:
+                continue
+    return ""
+
+
+def _run_ytdlp_attempt(
+    video_id: str,
+    video_url: str,
+    player_clients: str,
+    cookies_src: str | None,
+) -> tuple[str, str]:
+    with tempfile.TemporaryDirectory(prefix="feenqr_yt_") as tmpdir:
         cmd = [
-            'yt-dlp',
-            '--skip-download',
-            '--write-auto-sub',
-            '--sub-lang', 'en',
-            '--sub-format', 'json3',
-            '--js-runtimes', 'deno',
-                    '--output', '%(id)s',
-                ]
-
-        # Use cookies if available (required for EC2/cloud IPs)
-        if os.path.exists(cookies_file):
-            cmd.extend(['--cookies', cookies_file])
+            "yt-dlp",
+            "--no-warnings",
+            "--skip-download",
+            "--write-sub",
+            "--write-auto-sub",
+            "--sub-lang",
+            "en,en-orig,en-US,en-GB,en.*",
+            "--sub-format",
+            "json3/vtt/best",
+            "--extractor-args",
+            f"youtube:player_client={player_clients}",
+            "--js-runtimes",
+            "deno",
+            "--output",
+            "%(id)s",
+        ]
+        # Copy cookies to temp dir so yt-dlp never corrupts the source cookie file in-place
+        if cookies_src and os.path.exists(cookies_src) and os.path.getsize(cookies_src) > 50:
+            tmp_cookies = os.path.join(tmpdir, "cookies.txt")
+            shutil.copy2(cookies_src, tmp_cookies)
+            cmd.extend(["--cookies", tmp_cookies])
 
         cmd.append(video_url)
 
-        result = subprocess.run(cmd, capture_output=True, text=True, cwd=tempfile.gettempdir())
+        stderr = ""
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, cwd=tmpdir, timeout=45)
+            stderr = (res.stderr or "") + "\n" + (res.stdout or "")
+        except Exception as e:
+            stderr = str(e)
 
-        if result.returncode != 0 and not os.path.exists(cookies_file):
-            # Fallback: try user config cookies
-            user_cookies = os.path.expanduser("~/.config/yt-dlp/cookies.txt")
-            if os.path.exists(user_cookies):
-                cmd = [
-                    'yt-dlp',
-                    '--skip-download',
-                    '--write-auto-sub',
-                    '--sub-lang', 'en',
-                    '--sub-format', 'json3',
-                    '--js-runtimes', 'deno',
-                    '--output', '%(id)s',
-                    '--cookies', user_cookies,
-                    video_url
-                ]
-                result = subprocess.run(cmd, capture_output=True, text=True, cwd=tempfile.gettempdir())
+        text = _extract_from_tmpdir(tmpdir, video_id)
+        return text, stderr
 
-        # Look for the subtitle file
-        subtitle_file = os.path.join(tempfile.gettempdir(), f"{video_id}.en.json3")
 
-        if os.path.exists(subtitle_file):
-            with open(subtitle_file, 'r', encoding='utf-8') as f:
-                subtitle_data = json.load(f)
+def get_transcript(video_id: str) -> dict:
+    video_url = f"https://www.youtube.com/watch?v={video_id}"
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    cookies_file = os.path.join(script_dir, "youtube_cookies.txt")
+    user_cookies = os.path.expanduser("~/.config/yt-dlp/cookies.txt")
+    active_cookies = (
+        cookies_file
+        if os.path.exists(cookies_file) and os.path.getsize(cookies_file) > 50
+        else (user_cookies if os.path.exists(user_cookies) else None)
+    )
 
-            # Extract text from subtitle events
-            transcript_text = []
-            if 'events' in subtitle_data:
-                for event in subtitle_data['events']:
-                    if 'segs' in event:
-                        for seg in event['segs']:
-                            if 'utf8' in seg:
-                                transcript_text.append(seg['utf8'].strip())
+    last_stderr = ""
 
-            full_text = " ".join(transcript_text)
+    # Attempt 1: Android + iOS Innertube clients WITHOUT cookies (bypasses web HTTP 429 on VPN IPs)
+    attempts: list[tuple[str, str | None]] = [
+        ("android,ios", None),
+        ("android,ios,web", active_cookies),
+        ("tv_embedded,web", active_cookies),
+    ]
 
-            # Clean up the file
-            os.remove(subtitle_file)
-
+    for clients, cookies in attempts:
+        text, stderr = _run_ytdlp_attempt(video_id, video_url, clients, cookies)
+        if text:
             return {
                 "success": True,
                 "video_id": video_id,
-                "language": "English (auto-generated)",
+                "language": "English",
+                "language_code": "en",
+                "is_generated": True,
+                "transcript": text,
+                "length": len(text),
+            }
+        if stderr:
+            last_stderr = stderr
+
+    # Fallback: youtube-transcript-api (v1.x instance API + v0.x classmethod compatibility)
+    try:
+        from youtube_transcript_api import YouTubeTranscriptApi
+
+        api = YouTubeTranscriptApi()
+        if hasattr(api, "fetch"):
+            fetched = api.fetch(video_id, languages=["en", "en-US", "en-GB"])
+            full_text = " ".join(
+                getattr(snippet, "text", "").strip()
+                for snippet in fetched
+                if getattr(snippet, "text", "").strip()
+            )
+        else:
+            fetched = YouTubeTranscriptApi.get_transcript(video_id, languages=["en", "en-US", "en-GB"])
+            full_text = " ".join(
+                item.get("text", "").strip()
+                for item in fetched
+                if item.get("text", "").strip()
+            )
+        if full_text:
+            return {
+                "success": True,
+                "video_id": video_id,
+                "language": "English",
                 "language_code": "en",
                 "is_generated": True,
                 "transcript": full_text,
-                "length": len(full_text)
+                "length": len(full_text),
             }
-        else:
-            return {
-                "success": False,
-                "error": "Could not download subtitles with yt-dlp",
-                "video_id": video_id
-            }
-
     except Exception as e:
-        return {
-            "success": False,
-            "error": str(e),
-            "video_id": video_id
-        }
+        if not last_stderr:
+            last_stderr = str(e)
+
+    err_msg = "Could not download subtitles with yt-dlp"
+    if "Sign in to confirm" in last_stderr or "IpBlocked" in last_stderr or "429" in last_stderr:
+        err_msg = "YouTube rate-limited this IP or requested login cookies — run ./Scripts/refresh_youtube_cookies.sh to refresh Scripts/youtube_cookies.txt"
+
+    return {
+        "success": False,
+        "error": err_msg,
+        "video_id": video_id,
+    }
 
 
 def main():
     if len(sys.argv) != 2:
-        print(json.dumps({
-            "success": False,
-            "error": "Usage: get_youtube_transcript_ytdlp.py VIDEO_ID"
-        }))
+        print(json.dumps({"success": False, "error": "Usage: get_youtube_transcript_ytdlp.py VIDEO_ID"}))
         sys.exit(1)
 
-    video_id = sys.argv[1]
-    result = get_transcript(video_id)
+    result = get_transcript(sys.argv[1])
     print(json.dumps(result))
 
 
 if __name__ == "__main__":
     main()
-

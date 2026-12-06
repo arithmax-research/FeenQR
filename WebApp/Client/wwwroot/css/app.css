@@ -1,21 +1,57 @@
+@font-face {
+    font-family: 'Bergoom';
+    src: url('/fonts/Bergoom-Regular.woff2') format('woff2'), url('/fonts/Bergoom-Regular.woff') format('woff');
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+}
+@font-face {
+    font-family: 'Bergoom';
+    src: url('/fonts/Bergoom-Italic.woff2') format('woff2'), url('/fonts/Bergoom-Italic.woff') format('woff');
+    font-weight: 400;
+    font-style: italic;
+    font-display: swap;
+}
+@font-face {
+    font-family: 'Bergoom';
+    src: url('/fonts/Bergoom-Semibold.woff2') format('woff2'), url('/fonts/Bergoom-Semibold.woff') format('woff');
+    font-weight: 600;
+    font-style: normal;
+    font-display: swap;
+}
+@font-face {
+    font-family: 'Bergoom';
+    src: url('/fonts/Bergoom-Bold.woff2') format('woff2'), url('/fonts/Bergoom-Bold.woff') format('woff');
+    font-weight: 700;
+    font-style: normal;
+    font-display: swap;
+}
+@font-face {
+    font-family: 'Bergoom';
+    src: url('/fonts/Bergoom-BoldItalic.woff2') format('woff2'), url('/fonts/Bergoom-BoldItalic.woff') format('woff');
+    font-weight: 700;
+    font-style: italic;
+    font-display: swap;
+}
+
 html, body {
-    font-family: 'Google Sans Code', Arial, sans-serif !important;
+    font-family: 'Bergoom', ui-monospace, monospace !important;
     color: #e0e0e0;
-    --bs-body-font-family: 'Google Sans Code', Arial, sans-serif;
-    --bs-font-sans-serif: 'Google Sans Code', Arial, sans-serif;
-    --mud-default-font-family: 'Google Sans Code', Arial, sans-serif;
+    --bs-body-font-family: 'Bergoom', ui-monospace, monospace;
+    --bs-font-sans-serif: 'Bergoom', ui-monospace, monospace;
+    --mud-default-font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 body,
 body * {
-    font-family: 'Google Sans Code', Arial, sans-serif !important;
+    font-family: 'Bergoom', ui-monospace, monospace !important;
 }
 
 code,
 pre,
 kbd,
 samp {
-    font-family: 'Google Sans Code', Arial, sans-serif !important;
+    font-family: 'Bergoom', ui-monospace, monospace !important;
 }
 
 .glass-panel {
@@ -75,7 +111,7 @@ samp {
     font-weight: 700;
     margin: 0;
     color: #f0f0f0;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
     letter-spacing: 0.5px;
 }
 
@@ -83,7 +119,7 @@ samp {
     margin: 0.3rem 0 0;
     color: var(--text-secondary);
     font-size: 0.9rem;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 .pitch-header-badge .badge-glow {
@@ -97,7 +133,7 @@ samp {
     background: linear-gradient(135deg, rgba(128,128,128,0.2), rgba(128,128,128,0.05));
     border: 1px solid rgba(128,128,128,0.3);
     color: #aaa;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 /* ── Layout Grid ── */
@@ -141,7 +177,7 @@ samp {
     color: #ccc;
     text-transform: uppercase;
     letter-spacing: 0.8px;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 .sidebar-card-header svg {
@@ -168,7 +204,7 @@ samp {
     color: #999;
     text-transform: uppercase;
     letter-spacing: 0.5px;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 .input-wrapper {
@@ -184,7 +220,7 @@ samp {
     color: #f0f0f0;
     font-size: 1rem;
     font-weight: 600;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
     transition: all 0.3s ease;
     outline: none;
 }
@@ -229,7 +265,7 @@ samp {
     border-radius: 10px;
     color: #f0f0f0;
     font-size: 0.9rem;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
     cursor: pointer;
     transition: all 0.3s ease;
     outline: none;
@@ -274,7 +310,7 @@ samp {
     justify-content: center;
     gap: 0.6rem;
     transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
     position: relative;
     overflow: hidden;
 }
@@ -346,7 +382,7 @@ samp {
     font-weight: 500;
     cursor: pointer;
     transition: all 0.3s ease;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 .pitch-action-btn:hover:not(:disabled) {
@@ -411,7 +447,7 @@ samp {
     text-transform: uppercase;
     letter-spacing: 0.5px;
     margin-bottom: 0.75rem;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 .tips-list {
@@ -427,7 +463,7 @@ samp {
     font-size: 0.8rem;
     color: #888;
     line-height: 1.5;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 .tips-list li::before {
@@ -440,7 +476,7 @@ samp {
 
 .tips-list li strong {
     color: #aaa;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 /* ── Main Content Area ── */
@@ -495,14 +531,14 @@ samp {
     font-weight: 600;
     color: #ddd;
     margin-bottom: 0.25rem;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 .loading-symbol {
     font-size: 2.5rem;
     font-weight: 700;
     color: rgba(128,128,128,0.4);
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
     margin-bottom: 0.75rem;
     letter-spacing: 4px;
 }
@@ -514,7 +550,7 @@ samp {
     max-width: 400px;
     line-height: 1.6;
     margin-bottom: 1.5rem;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 .loading-progress {
@@ -551,7 +587,7 @@ samp {
     color: #444;
     text-transform: uppercase;
     letter-spacing: 1px;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
     position: relative;
 }
 
@@ -594,7 +630,7 @@ samp {
     font-weight: 600;
     color: #ef4444;
     margin-bottom: 0.75rem;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 .error-detail {
@@ -603,7 +639,7 @@ samp {
     max-width: 500px;
     line-height: 1.6;
     margin-bottom: 1.5rem;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
     word-break: break-word;
 }
 
@@ -630,7 +666,7 @@ samp {
     font-weight: 600;
     color: #ddd;
     margin: 0 0 0.5rem;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 .pitch-empty p {
@@ -639,7 +675,7 @@ samp {
     max-width: 400px;
     line-height: 1.6;
     margin: 0 0 1.5rem;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 .pitch-empty p strong {
@@ -658,7 +694,7 @@ samp {
     gap: 0.75rem;
     font-size: 0.85rem;
     color: #777;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 .empty-feature svg {
@@ -691,7 +727,7 @@ samp {
     font-weight: 500;
     cursor: pointer;
     transition: all 0.3s ease;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
     position: relative;
 }
 
@@ -769,14 +805,14 @@ samp {
     text-transform: uppercase;
     letter-spacing: 0.8px;
     margin-bottom: 0.4rem;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 .summary-value {
     font-size: 1rem;
     font-weight: 700;
     color: #ddd;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 .summary-value.direction {
@@ -849,7 +885,7 @@ samp {
     font-weight: 600;
     cursor: pointer;
     transition: all 0.3s ease;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 .pitch-section-header:hover {
@@ -901,7 +937,7 @@ samp {
     color: #bbb;
     font-size: 0.9rem;
     line-height: 1.8;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
     white-space: pre-wrap;
     word-wrap: break-word;
 }
@@ -928,7 +964,7 @@ samp {
     color: #666;
     text-transform: uppercase;
     letter-spacing: 0.5px;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
     white-space: nowrap;
 }
 
@@ -945,7 +981,7 @@ samp {
     border-radius: 6px;
     font-size: 0.7rem;
     color: #888;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 .data-source-chip.unavailable {
@@ -961,7 +997,7 @@ samp {
     padding: 0.75rem 1rem;
     font-size: 0.75rem;
     color: #555;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 .footer-item {
@@ -993,7 +1029,7 @@ samp {
     font-size: 0.8rem;
     font-weight: 600;
     color: #888;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 .raw-json-header svg {
@@ -1013,7 +1049,7 @@ samp {
     font-size: 0.7rem;
     cursor: pointer;
     transition: all 0.3s ease;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 .copy-json-btn:hover {
@@ -1035,7 +1071,7 @@ samp {
 }
 
 .raw-json-body code {
-    font-family: 'JetBrains Mono', 'Courier New', monospace;
+    font-family: 'Bergoom', ui-monospace, monospace;
     font-size: 0.8rem;
     line-height: 1.6;
     color: #999;
@@ -1062,7 +1098,7 @@ samp {
     font-size: 0.85rem;
     font-weight: 600;
     color: #bbb;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 .chart-panel-header svg {
@@ -1088,7 +1124,7 @@ samp {
     padding: 3rem;
     color: #666;
     font-size: 0.9rem;
-    font-family: 'Google Sans Code', Arial, sans-serif;
+    font-family: 'Bergoom', ui-monospace, monospace;
 }
 
 .chart-unavailable svg {
@@ -1140,4 +1176,38 @@ samp {
     .chart-panel-body {
         height: 250px;
     }
+}
+
+/* ============================================================================
+   Gloomberg-Inspired Crisp Terminal Tokens (retaining FeenQR fonts & logo)
+   ============================================================================ */
+:root {
+    --feen-radius-sm: 3px;
+    --feen-radius-md: 6px;
+    --feen-radius-lg: 8px;
+    --feen-hairline: rgba(242, 242, 242, 0.14);
+    --feen-hover-fill: rgba(255, 255, 255, 0.08);
+    --feen-elevation: 0 12px 32px rgba(0, 0, 0, 0.48);
+}
+
+.feen-nav-tab {
+    border-radius: var(--feen-radius-sm) !important;
+    text-transform: none !important;
+    font-weight: 500 !important;
+    letter-spacing: 0 !important;
+    padding: 4px 10px !important;
+    min-width: auto !important;
+}
+
+.feen-nav-tab:hover {
+    background-color: var(--feen-hover-fill) !important;
+}
+
+.mud-paper {
+    border-radius: var(--feen-radius-md);
+}
+
+.mud-card {
+    border: 1px solid var(--mud-palette-lines-default);
+    border-radius: var(--feen-radius-md);
 }

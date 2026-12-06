@@ -460,8 +460,22 @@ public class SocialMediaScrapingService
 
     private double CalculateTrendScore(string topic, List<PlatformAnalysis> analyses)
     {
-        // Calculate trending score based on recent mentions vs historical
-        return new Random().NextDouble(); // Simplified implementation
+        if (analyses == null || analyses.Count == 0) return 0.0;
+        int matchingPosts = 0;
+        int totalPosts = 0;
+        foreach (var analysis in analyses)
+        {
+            totalPosts += analysis.Posts.Count;
+            matchingPosts += analysis.Posts.Count(p =>
+                (!string.IsNullOrEmpty(p.Content) && p.Content.Contains(topic, StringComparison.OrdinalIgnoreCase)) ||
+                (p.Hashtags != null && p.Hashtags.Any(h => string.Equals(h, topic, StringComparison.OrdinalIgnoreCase))));
+        }
+        if (totalPosts == 0)
+        {
+            int platformHits = analyses.Count(a => a.TopHashtags.Contains(topic, StringComparer.OrdinalIgnoreCase));
+            return Math.Round((double)platformHits / analyses.Count, 3);
+        }
+        return Math.Round(Math.Min(1.0, (double)matchingPosts / totalPosts), 3);
     }
 
     private List<SentimentDataPoint> GenerateSentimentTimeline(List<PlatformAnalysis> analyses, int daysBack)

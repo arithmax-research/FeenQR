@@ -405,7 +405,7 @@ public class AchestService
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "achest eulerpool fetch failed for {Path}", path);
+            _logger.LogDebug("achest eulerpool fetch skipped for {Path}: {Message}", path, ex.Message);
             return null;
         }
         finally

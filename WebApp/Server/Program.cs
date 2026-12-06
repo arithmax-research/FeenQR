@@ -8,6 +8,7 @@ using Microsoft.SemanticKernel.Memory;
 using Microsoft.SemanticKernel.Connectors.Qdrant;
 using Microsoft.SemanticKernel.Connectors.OpenAI;
 using Qdrant.Client;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.StaticFiles;
 using Server.Services;
 
@@ -34,6 +35,12 @@ else
         .AddJsonFile("appsettings.json", optional: true, reloadOnChange: true)
         .AddJsonFile(rootConfig, optional: true, reloadOnChange: true);
 }
+
+// Persist ASP.NET DataProtection keys so container restarts don't invalidate keys or log warnings
+var dpKeysDir = Path.Combine(Directory.GetCurrentDirectory(), "logs", "dp-keys");
+Directory.CreateDirectory(dpKeysDir);
+builder.Services.AddDataProtection()
+    .PersistKeysToFileSystem(new DirectoryInfo(dpKeysDir));
 
 // Add services to the container
 builder.Services.AddControllers()
@@ -188,6 +195,20 @@ builder.Services.AddSingleton<FinnhubService>();
 builder.Services.AddSingleton<TiingoService>();
 builder.Services.AddSingleton<YahooFinanceService>();
 builder.Services.AddSingleton<YFinanceApiService>();
+builder.Services.AddSingleton<Server.Services.QuantBacktestEngine>();
+builder.Services.AddSingleton<Server.Services.QuantOptionsEngine>();
+builder.Services.AddSingleton<Server.Services.QuantFundamentalEngine>();
+builder.Services.AddSingleton<Server.Services.QuantGlobalMacroEngine>();
+builder.Services.AddSingleton<Server.Services.QuantCrossSectionalEngine>();
+builder.Services.AddSingleton<Server.Services.QuantPortfolioBacktestEngine>();
+builder.Services.AddSingleton<Server.Services.QuantRegimeMonteCarloEngine>();
+builder.Services.AddSingleton<Server.Services.QuantMarketsCreditEngine>();
+builder.Services.AddSingleton<Server.Services.QuantPositioningRatesEngine>();
+builder.Services.AddSingleton<Server.Services.QuantGlobalIntelEngine>();
+builder.Services.AddSingleton<Server.Services.QuantSupplyChainGovEngine>();
+builder.Services.AddSingleton<Server.Services.QuantExtendedIntelEngine>();
+builder.Services.AddSingleton<Server.Services.QuantResearchStore>();
+builder.Services.AddSingleton<Server.Services.QuantNotebookEngine>();
 builder.Services.AddSingleton<PolygonService>();
 builder.Services.AddSingleton<DeepSeekService>();
 builder.Services.AddSingleton<OpenAIService>();
@@ -270,6 +291,8 @@ builder.Services.AddSingleton<YahooFinanceDataPlugin>();
 builder.Services.AddSingleton<IFinancialDataPlugin, YahooFinanceDataPlugin>();
 builder.Services.AddSingleton<LLMRouterService>();
 builder.Services.AddSingleton<ILLMService>(sp => sp.GetRequiredService<LLMRouterService>());
+builder.Services.AddSingleton<Server.Services.QuantMorningBriefEngine>();
+builder.Services.AddSingleton<Server.Services.QuantHiringIntelEngine>();
 builder.Services.AddSingleton<AcademicResearchPaperAgent>();
 
 // Register Fundamental Analysis services (after dependencies)
@@ -435,13 +458,26 @@ else
     app.UseHsts();
 }
 
+// Serve FeenQR Gloom terminal bundle from gloom-dist
+var gloomDistPath = Path.Combine(app.Environment.ContentRootPath, "gloom-dist");
+if (Directory.Exists(gloomDistPath))
+{
+    var gloomProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(gloomDistPath);
+    app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = gloomProvider });
+    app.UseStaticFiles(new StaticFileOptions { FileProvider = gloomProvider });
+}
+
 // Configure static files with custom MIME types for Blazor WASM
+app.UseBlazorFrameworkFiles();
+
 var provider = new FileExtensionContentTypeProvider();
 provider.Mappings[".dat"] = "application/octet-stream";
 provider.Mappings[".wasm"] = "application/wasm";
 provider.Mappings[".blat"] = "application/octet-stream";
 provider.Mappings[".dll"] = "application/octet-stream";
 provider.Mappings[".json"] = "application/json";
+provider.Mappings[".woff2"] = "font/woff2";
+provider.Mappings[".woff"] = "font/woff";
 
 app.UseStaticFiles(new StaticFileOptions
 {
@@ -466,8 +502,45 @@ app.UseRouting();
 // API routes must come BEFORE the fallback
 app.MapControllers();
 
-// Only fallback to SPA for non-API routes
-app.MapFallbackToFile("index.html");
+// Never return HTML for unknown /api/* routes (prevents "Unexpected token '<'" in frontend)
+app.Map("/api/{**slug}", () => Results.NotFound(new { error = "API endpoint not found" }));
+
+// Serve FeenQR Blazor Research Studio pages (Video Synthesis, RAG Paper Chat, Stock Pitch, Quant Analysis, etc.)
+var blazorRoutes = new[]
+{
+    "/research",
+    "/ai-chat",
+    "/dashboard",
+    "/fundamental-analysis",
+    "/technical-analysis",
+    "/statistical-analysis",
+    "/sentiment",
+    "/portfolio",
+    "/market-pulse",
+    "/risk-analysis",
+    "/charts",
+    "/data",
+    "/news",
+    "/symbol/{**slug}"
+};
+foreach (var route in blazorRoutes)
+{
+    app.MapFallbackToFile(route, "index.html");
+}
+
+// Only fallback to FeenQR Terminal SPA for root and non-API routes
+if (Directory.Exists(gloomDistPath))
+{
+    app.MapFallback(async context =>
+    {
+        context.Response.ContentType = "text/html; charset=utf-8";
+        await context.Response.SendFileAsync(Path.Combine(gloomDistPath, "index.html"));
+    });
+}
+else
+{
+    app.MapFallbackToFile("index.html");
+}
 
 app.Run();
 

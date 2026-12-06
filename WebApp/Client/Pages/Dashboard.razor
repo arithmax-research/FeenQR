@@ -10,11 +10,8 @@
 
 <style>
     .dashboard-container {
-        position: fixed;
-        left: var(--sidebar-offset, 280px);
-        top: 0;
-        right: 0;
-        bottom: 0;
+        width: 100%;
+        min-height: 100vh;
         background: inherit;
         overflow-x: hidden;
         overflow-y: auto;
@@ -22,12 +19,12 @@
     }
 
     .dashboard-header {
-        background: rgba(18, 18, 18, 0.95);
-        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-        padding: 1rem 1.5rem;
+        background: var(--mud-palette-surface);
+        border-bottom: 1px solid var(--mud-palette-lines-default);
+        padding: 0.75rem 1.25rem;
         display: flex;
         align-items: center;
-        gap: 2rem;
+        gap: 1.5rem;
         position: sticky;
         top: 0;
         z-index: 100;
@@ -43,18 +40,18 @@
 
     .symbol-selector label {
         font-size: 0.875rem;
-        color: #9ca3af;
+        color: var(--mud-palette-text-secondary);
         font-weight: 600;
     }
 
     .symbol-selector select,
     .symbol-selector input {
-        background: rgba(255, 255, 255, 0.05);
-        border: 1px solid rgba(255, 255, 255, 0.1);
-        border-radius: 6px;
-        padding: 0.5rem 0.75rem;
-        color: #f9fafb;
-        font-size: 0.9rem;
+        background: var(--mud-palette-background);
+        border: 1px solid var(--mud-palette-lines-default);
+        border-radius: 4px;
+        padding: 0.45rem 0.75rem;
+        color: var(--mud-palette-text-primary);
+        font-size: 0.875rem;
         font-weight: 600;
         cursor: pointer;
     }
@@ -122,24 +119,23 @@
     }
 
     .grid-stack-item-content {
-        background: rgba(18, 18, 18, 0.95);
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        border-radius: 12px;
+        background: var(--mud-palette-surface);
+        border: 1px solid var(--mud-palette-lines-default);
+        border-radius: 6px;
         padding: 0;
         overflow: hidden;
         display: flex;
         flex-direction: column;
-        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
         height: 100%;
     }
 
     .widget-header {
-        font-size: 0.9rem;
+        font-size: 0.875rem;
         font-weight: 600;
-        padding: 1rem 1.25rem;
-        color: #f9fafb;
-        background: rgba(255, 255, 255, 0.02);
-        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        padding: 0.75rem 1rem;
+        color: var(--mud-palette-text-primary);
+        background: transparent;
+        border-bottom: 1px solid var(--mud-palette-lines-default);
         cursor: move;
         user-select: none;
     }
@@ -147,9 +143,9 @@
     .widget-body {
         flex: 1;
         overflow: auto;
-        color: #9ca3af;
+        color: var(--mud-palette-text-secondary);
         font-size: 0.875rem;
-        padding: 1.25rem;
+        padding: 1rem;
         position: relative;
     }
 
@@ -162,7 +158,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        background: rgba(18, 18, 18, 0.95);
+        background: var(--mud-palette-surface);
         z-index: 10;
     }
 

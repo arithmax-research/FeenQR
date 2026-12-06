@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using MathNet.Numerics.Distributions;
+using MathNet.Numerics.LinearAlgebra;
 using MathNet.Numerics.Statistics;
 using QuantResearchAgent.Core;
 using QuantResearchAgent.Services;
@@ -152,50 +153,102 @@ namespace QuantResearchAgent.Services
             DateTime startDate,
             DateTime endDate)
         {
-            var attribution = new RiskFactorAttribution { AnalysisDate = DateTime.Now };
+            var attribution = new RiskFactorAttribution { AnalysisDate = DateTime.UtcNow };
+            var activeFactors = factors != null && factors.Count > 0
+                ? factors
+                : new List<string> { "Market", "Size", "Value", "Momentum" };
 
-            // Get asset returns
-            var assetReturns = new Dictionary<string, List<double>>();
+            // 1. Fetch date-keyed daily returns for all portfolio assets
+            var assetDateReturns = new Dictionary<string, Dictionary<DateTime, double>>();
             foreach (var asset in portfolioWeights.Keys)
             {
-                var data = await _marketDataService.GetHistoricalDataAsync(asset, 1000);
-                var filteredData = data?.Where(d => d.Timestamp >= startDate && d.Timestamp <= endDate)
-                    .OrderBy(d => d.Timestamp).ToList() ?? new List<MarketData>();
-                var prices = filteredData.Select(d => d.Price).ToList();
-                assetReturns[asset] = CalculateReturns(prices);
+                assetDateReturns[asset] = await FetchDateReturnsAsync(asset, startDate, endDate);
             }
 
-            // Calculate portfolio returns
-            var portfolioReturns = CalculatePortfolioReturns(portfolioWeights, assetReturns);
+            // Build date-aligned portfolio daily returns
+            var commonDates = assetDateReturns.Values
+                .Where(d => d.Count > 0)
+                .Select(d => d.Keys.AsEnumerable())
+                .DefaultIfEmpty(Enumerable.Empty<DateTime>())
+                .Aggregate((a, b) => a.Intersect(b))
+                .OrderBy(d => d)
+                .ToList();
 
-            // For demo: use simplified factor model (can be extended to use actual factor data)
-            var factorReturns = GenerateFactorReturns(factors, portfolioReturns.Count);
+            if (commonDates.Count < activeFactors.Count + 5)
+            {
+                throw new InvalidOperationException($"Insufficient aligned trading history ({commonDates.Count} days) for risk factor attribution.");
+            }
 
-            // Perform regression: Portfolio Return = α + Σ(β_i * Factor_i) + ε
+            var portByDate = new Dictionary<DateTime, double>(commonDates.Count);
+            foreach (var dt in commonDates)
+            {
+                double r = 0;
+                foreach (var (asset, w) in portfolioWeights)
+                {
+                    if (assetDateReturns.TryGetValue(asset, out var map) && map.TryGetValue(dt, out var ar))
+                        r += w * ar;
+                }
+                portByDate[dt] = r;
+            }
+
+            // 2. Fetch real ETF factor-mimicking daily returns
+            var factorByDate = await FetchRealFactorReturnsAsync(activeFactors, startDate, endDate);
+
+            // Align portfolio dates with all factor dates
+            var alignedDates = commonDates
+                .Where(dt => activeFactors.All(f => factorByDate.TryGetValue(f, out var fm) && fm.ContainsKey(dt)))
+                .ToList();
+
+            if (alignedDates.Count <= activeFactors.Count + 2)
+            {
+                throw new InvalidOperationException($"Insufficient aligned factor dates ({alignedDates.Count}) for regression.");
+            }
+
+            int n = alignedDates.Count;
+            int k = activeFactors.Count;
+            var y = Vector<double>.Build.Dense(n);
+            var X = Matrix<double>.Build.Dense(n, k + 1);
+
+            for (int i = 0; i < n; i++)
+            {
+                var dt = alignedDates[i];
+                y[i] = portByDate[dt];
+                X[i, 0] = 1.0;
+                for (int j = 0; j < k; j++)
+                {
+                    X[i, j + 1] = factorByDate[activeFactors[j]][dt];
+                }
+            }
+
+            // 3. Real OLS regression: R_p = alpha + sum(beta_j * F_j) + eps
+            var qr = X.QR();
+            var beta = qr.R.Solve(qr.Q.Transpose() * y);
+            var yPred = X * beta;
+            var resid = y - yPred;
+            double ssRes = resid.PointwisePower(2).Sum();
+            double ssTot = (y - y.Average()).PointwisePower(2).Sum();
+            double r2 = ssTot > 1e-12 ? Math.Clamp(1.0 - (ssRes / ssTot), 0.0, 1.0) : 0.0;
+
             var factorExposures = new Dictionary<string, double>();
             var factorContributions = new Dictionary<string, double>();
+            double totalAttribution = 0.0;
 
-            // Simplified: assume equal factor exposures for demo
-            var equalExposure = 1.0 / factors.Count;
-            foreach (var factor in factors)
+            for (int j = 0; j < k; j++)
             {
-                factorExposures[factor] = equalExposure;
-            }
-
-            // Calculate factor contributions
-            var totalAttribution = 0.0;
-            foreach (var factor in factors)
-            {
-                var contribution = factorExposures[factor] * factorReturns[factor].Average();
-                factorContributions[factor] = contribution;
-                totalAttribution += contribution;
+                var name = activeFactors[j];
+                double exposure = Math.Round(beta[j + 1], 4);
+                double annFactorRet = alignedDates.Average(dt => factorByDate[name][dt]) * 252.0;
+                double contrib = Math.Round(exposure * annFactorRet, 4);
+                factorExposures[name] = exposure;
+                factorContributions[name] = contrib;
+                totalAttribution += contrib;
             }
 
             attribution.FactorExposures = factorExposures;
             attribution.FactorContributions = factorContributions;
-            attribution.TotalAttribution = totalAttribution;
-            attribution.ResidualRisk = portfolioReturns.Variance() - totalAttribution;
-            attribution.R2 = totalAttribution / portfolioReturns.Variance();
+            attribution.TotalAttribution = Math.Round(totalAttribution, 4);
+            attribution.ResidualRisk = Math.Round(resid.StandardDeviation() * Math.Sqrt(252.0), 4);
+            attribution.R2 = Math.Round(r2, 4);
 
             return attribution;
         }
@@ -233,8 +286,9 @@ namespace QuantResearchAgent.Services
 
             var portfolioReturns = CalculatePortfolioReturns(portfolioWeights, assetReturns);
 
-            report.RiskMetrics["Volatility"] = portfolioReturns.StandardDeviation();
-            report.RiskMetrics["SharpeRatio"] = portfolioReturns.Average() / portfolioReturns.StandardDeviation();
+            var dailyStd = portfolioReturns.StandardDeviation();
+            report.RiskMetrics["Volatility"] = dailyStd * Math.Sqrt(252.0);
+            report.RiskMetrics["SharpeRatio"] = dailyStd > 1e-10 ? ((portfolioReturns.Average() - (0.0425 / 252.0)) / dailyStd) * Math.Sqrt(252.0) : 0;
             report.RiskMetrics["MaxDrawdown"] = CalculateMaxDrawdown(portfolioReturns);
             report.RiskMetrics["Skewness"] = portfolioReturns.Skewness();
             report.RiskMetrics["Kurtosis"] = portfolioReturns.Kurtosis();
@@ -290,41 +344,54 @@ namespace QuantResearchAgent.Services
             var mean = returns.Average();
             var std = returns.StandardDeviation();
             var zScore = Normal.InvCDF(0, 1, confidenceLevel);
-            return -(mean + zScore * std);
+            // Positive loss magnitude at left tail: -(mean - z * std)
+            return Math.Max(0, (zScore * std) - mean);
         }
 
-        private async Task<double> CalculateMonteCarloVaRAsync(
+        private Task<double> CalculateMonteCarloVaRAsync(
             Dictionary<string, double> weights,
             Dictionary<string, List<double>> assetReturns,
             double confidenceLevel,
             int simulations)
         {
-            var random = new Random();
-            var simulatedReturns = new List<double>();
+            var assets = weights.Keys.Where(a => assetReturns.ContainsKey(a) && assetReturns[a].Count >= 2).ToList();
+            if (assets.Count == 0) return Task.FromResult(0.0);
 
-            // Fit distributions to each asset
-            var distributions = new Dictionary<string, Normal>();
-            foreach (var asset in assetReturns.Keys)
+            int m = assets.Count;
+            int n = assets.Min(a => assetReturns[a].Count);
+            if (n < 2) return Task.FromResult(0.0);
+
+            // Compute historical mean vector and empirical covariance matrix (preserving true cross-asset correlations)
+            var means = Vector<double>.Build.Dense(m);
+            var centered = Matrix<double>.Build.Dense(n, m);
+            for (int j = 0; j < m; j++)
             {
-                var returns = assetReturns[asset];
-                distributions[asset] = new Normal(returns.Average(), returns.StandardDeviation());
+                var series = assetReturns[assets[j]].TakeLast(n).ToList();
+                double mu = series.Average();
+                means[j] = mu;
+                for (int i = 0; i < n; i++) centered[i, j] = series[i] - mu;
             }
 
-            // Run Monte Carlo simulations
-            for (int i = 0; i < simulations; i++)
+            var cov = (centered.TransposeThisAndMultiply(centered)) / Math.Max(1, n - 1);
+            // Tiny ridge jitter ensures positive-definiteness for Cholesky factorization
+            var covReg = cov + (Matrix<double>.Build.DenseIdentity(m) * 1e-10);
+            var cholL = covReg.Cholesky().Factor;
+
+            var wVec = Vector<double>.Build.Dense(m, j => weights[assets[j]]);
+            var normal = new Normal(0.0, 1.0);
+            var z = Vector<double>.Build.Dense(m);
+            var simulatedReturns = new List<double>(simulations);
+
+            for (int s = 0; s < simulations; s++)
             {
-                var portfolioReturn = 0.0;
-                foreach (var asset in weights.Keys)
-                {
-                    var simulatedReturn = distributions[asset].Sample();
-                    portfolioReturn += weights[asset] * simulatedReturn;
-                }
-                simulatedReturns.Add(portfolioReturn);
+                for (int j = 0; j < m; j++) z[j] = normal.Sample();
+                var corrRet = means + (cholL * z);
+                simulatedReturns.Add(wVec.DotProduct(corrRet));
             }
 
             simulatedReturns.Sort();
-            var index = (int)Math.Ceiling((1 - confidenceLevel) * simulations);
-            return -simulatedReturns[index - 1];
+            var index = Math.Clamp((int)Math.Ceiling((1.0 - confidenceLevel) * simulations) - 1, 0, simulatedReturns.Count - 1);
+            return Task.FromResult(Math.Max(0, -simulatedReturns[index]));
         }
 
         private Dictionary<string, double> CalculateComponentVaR(
@@ -372,48 +439,103 @@ namespace QuantResearchAgent.Services
 
         private double CalculateMaxDrawdown(List<double> returns)
         {
-            var cumulative = new List<double>();
-            var runningSum = 0.0;
-            var peak = 0.0;
-            var maxDrawdown = 0.0;
+            double equity = 1.0;
+            double peak = 1.0;
+            double maxDrawdown = 0.0;
 
             foreach (var ret in returns)
             {
-                runningSum += ret;
-                cumulative.Add(runningSum);
-
-                if (runningSum > peak)
-                {
-                    peak = runningSum;
-                }
-
-                var drawdown = peak - runningSum;
-                if (drawdown > maxDrawdown)
-                {
-                    maxDrawdown = drawdown;
-                }
+                equity *= (1.0 + ret);
+                if (equity > peak) peak = equity;
+                double dd = peak > 0 ? (peak - equity) / peak : 0.0;
+                if (dd > maxDrawdown) maxDrawdown = dd;
             }
 
             return maxDrawdown;
         }
 
-        private Dictionary<string, List<double>> GenerateFactorReturns(List<string> factors, int count)
+        private async Task<Dictionary<DateTime, double>> FetchDateReturnsAsync(string symbol, DateTime startDate, DateTime endDate)
         {
-            var random = new Random();
-            var factorReturns = new Dictionary<string, List<double>>();
+            var data = await _marketDataService.GetHistoricalDataAsync(symbol.Trim().ToUpperInvariant(), 1200);
+            var result = new Dictionary<DateTime, double>();
+            if (data == null || data.Count < 2) return result;
 
-            foreach (var factor in factors)
+            var ordered = data
+                .Where(d => d.Price > 0 && d.Timestamp.Date >= startDate.Date.AddDays(-7) && d.Timestamp.Date <= endDate.Date.AddDays(1))
+                .GroupBy(d => d.Timestamp.Date)
+                .Select(g => g.OrderBy(x => x.Timestamp).Last())
+                .OrderBy(d => d.Timestamp)
+                .ToList();
+
+            for (int i = 1; i < ordered.Count; i++)
             {
-                var returns = new List<double>();
-                for (int i = 0; i < count; i++)
+                var prev = ordered[i - 1].Price;
+                var curr = ordered[i].Price;
+                if (prev > 0 && curr > 0)
                 {
-                    // Generate random factor returns (can be replaced with actual factor data)
-                    returns.Add(Normal.Sample(0, 0.02)); // Mean 0, std 2%
+                    var dt = ordered[i].Timestamp.Date;
+                    if (dt >= startDate.Date && dt <= endDate.Date)
+                        result[dt] = (curr - prev) / prev;
                 }
-                factorReturns[factor] = returns;
+            }
+            return result;
+        }
+
+        private async Task<Dictionary<string, Dictionary<DateTime, double>>> FetchRealFactorReturnsAsync(
+            List<string> factors,
+            DateTime startDate,
+            DateTime endDate)
+        {
+            var needed = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "SPY" };
+            foreach (var raw in factors)
+            {
+                switch (raw.Trim().ToUpperInvariant())
+                {
+                    case "MARKET": case "MKT": needed.Add("SPY"); break;
+                    case "SIZE": case "SMB": needed.Add("IWM"); break;
+                    case "VALUE": case "HML": needed.Add("IWD"); needed.Add("IWF"); break;
+                    case "MOMENTUM": case "MOM": needed.Add("MTUM"); break;
+                    case "QUALITY": case "RMW": needed.Add("QUAL"); break;
+                    case "VOLATILITY": case "LOWVOL": needed.Add("USMV"); break;
+                    case "RATES": case "DURATION": needed.Add("TLT"); break;
+                    case "GOLD": needed.Add("GLD"); break;
+                    case "OIL": needed.Add("USO"); break;
+                    case "USD": needed.Add("UUP"); break;
+                    default: needed.Add(raw.Trim().ToUpperInvariant()); break;
+                }
             }
 
-            return factorReturns;
+            var tasks = needed.ToDictionary(s => s, s => FetchDateReturnsAsync(s, startDate, endDate));
+            await Task.WhenAll(tasks.Values);
+            var rawRets = tasks.ToDictionary(kv => kv.Key, kv => kv.Value.Result);
+            var spy = rawRets["SPY"];
+
+            var output = new Dictionary<string, Dictionary<DateTime, double>>();
+            foreach (var f in factors)
+            {
+                var series = new Dictionary<DateTime, double>();
+                var key = f.Trim().ToUpperInvariant();
+                foreach (var (dt, rSpy) in spy)
+                {
+                    double? val = key switch
+                    {
+                        "MARKET" or "MKT" => rSpy,
+                        "SIZE" or "SMB" => rawRets["IWM"].TryGetValue(dt, out var r) ? r - rSpy : null,
+                        "VALUE" or "HML" => rawRets["IWD"].TryGetValue(dt, out var r1) && rawRets["IWF"].TryGetValue(dt, out var r2) ? r1 - r2 : null,
+                        "MOMENTUM" or "MOM" => rawRets["MTUM"].TryGetValue(dt, out var r) ? r - rSpy : null,
+                        "QUALITY" or "RMW" => rawRets["QUAL"].TryGetValue(dt, out var r) ? r - rSpy : null,
+                        "VOLATILITY" or "LOWVOL" => rawRets["USMV"].TryGetValue(dt, out var r) ? r - rSpy : null,
+                        "RATES" or "DURATION" => rawRets["TLT"].TryGetValue(dt, out var r) ? r : null,
+                        "GOLD" => rawRets["GLD"].TryGetValue(dt, out var r) ? r : null,
+                        "OIL" => rawRets["USO"].TryGetValue(dt, out var r) ? r : null,
+                        "USD" => rawRets["UUP"].TryGetValue(dt, out var r) ? r : null,
+                        _ => rawRets.TryGetValue(key, out var d) && d.TryGetValue(dt, out var r) ? r : null,
+                    };
+                    if (val.HasValue) series[dt] = val.Value;
+                }
+                output[f] = series;
+            }
+            return output;
         }
 
         private List<double> CalculateReturns(List<double> prices)

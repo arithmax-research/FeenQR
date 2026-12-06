@@ -21,6 +21,7 @@ public class MarketSentimentAgentService
     private readonly IWebSearchPlugin _webSearchPlugin;
     private readonly TechnicalAnalysisService _technicalAnalysisService;
     private readonly SocialMediaScrapingService _socialMediaService;
+    private readonly MarketDataService? _marketDataService;
     private readonly List<SentimentAnalysis> _sentimentHistory = new();
 
     public MarketSentimentAgentService(
@@ -30,10 +31,12 @@ public class MarketSentimentAgentService
         NewsScrapingService newsScrapingService,
         IWebSearchPlugin webSearchPlugin,
         TechnicalAnalysisService technicalAnalysisService,
-        SocialMediaScrapingService socialMediaService)
+        SocialMediaScrapingService socialMediaService,
+        MarketDataService? marketDataService = null)
     {
         _logger = logger;
         _socialMediaService = socialMediaService;
+        _marketDataService = marketDataService;
         _configuration = configuration;
         _kernel = kernel;
         _newsScrapingService = newsScrapingService;
@@ -412,23 +415,81 @@ Instructions:
     {
         try
         {
-            // Mock Fear & Greed Index data - in production, use real APIs
-            var fearGreedValue = new Random().Next(0, 101); // 0-100 scale
-            var volatilityIndex = new Random().NextDouble() * 50 + 10; // 10-60 range
-            var marketMomentum = (new Random().NextDouble() - 0.5) * 20; // -10% to +10%
-            
-            var prompt = $@"
-Analyze market sentiment based on these fear and greed indicators for {assetClass}:
+            // Compute real composite Fear & Greed indicators from live market prices (^VIX + asset benchmark)
+            string benchmark = assetClass.ToLowerInvariant() switch
+            {
+                "crypto" => "BTC-USD",
+                "bonds" or "rates" => "TLT",
+                "commodities" => "GLD",
+                _ => "SPY"
+            };
 
-Fear & Greed Index: {fearGreedValue}/100
+            double? liveVix = null;
+            double mom7dPct = 0.0;
+            double trend125Pct = 0.0;
+            double realizedVolPct = 18.0;
+
+            if (_marketDataService != null)
+            {
+                var benchBars = await _marketDataService.GetHistoricalDataAsync(benchmark, 160);
+                if (benchBars != null && benchBars.Count >= 10)
+                {
+                    var closes = benchBars
+                        .OrderBy(b => b.Timestamp)
+                        .Select(b => (double)(b.Close > 0 ? b.Close : b.Price))
+                        .Where(p => p > 0)
+                        .ToList();
+                    if (closes.Count >= 8)
+                    {
+                        double last = closes[^1];
+                        double prev7 = closes[^Math.Min(8, closes.Count)];
+                        mom7dPct = ((last / prev7) - 1.0) * 100.0;
+
+                        int smaWin = Math.Min(125, closes.Count);
+                        double sma = closes.TakeLast(smaWin).Average();
+                        trend125Pct = sma > 0 ? ((last / sma) - 1.0) * 100.0 : 0.0;
+
+                        var r21 = new List<double>();
+                        int start = Math.Max(1, closes.Count - 21);
+                        for (int i = start; i < closes.Count; i++)
+                            r21.Add((closes[i] / closes[i - 1]) - 1.0);
+                        if (r21.Count >= 5)
+                        {
+                            double m = r21.Average();
+                            double sd = Math.Sqrt(r21.Sum(x => Math.Pow(x - m, 2)) / Math.Max(1, r21.Count - 1));
+                            realizedVolPct = sd * Math.Sqrt(252.0) * 100.0;
+                        }
+                    }
+                }
+
+                var vixBars = await _marketDataService.GetHistoricalDataAsync("^VIX", 10);
+                if (vixBars != null && vixBars.Count > 0)
+                {
+                    var latestVix = vixBars.OrderBy(b => b.Timestamp).Last();
+                    double v = (double)(latestVix.Close > 0 ? latestVix.Close : latestVix.Price);
+                    if (v > 0) liveVix = v;
+                }
+            }
+
+            double volatilityIndex = liveVix ?? realizedVolPct;
+            double volSubScore = Math.Clamp(100.0 - ((volatilityIndex - 12.0) * 3.0), 0.0, 100.0);
+            double momSubScore = Math.Clamp(50.0 + (mom7dPct * 5.0), 0.0, 100.0);
+            double trendSubScore = Math.Clamp(50.0 + (trend125Pct * 4.0), 0.0, 100.0);
+            double fearGreedValue = Math.Round((0.45 * volSubScore) + (0.30 * momSubScore) + (0.25 * trendSubScore), 1);
+
+            var prompt = $@"
+Analyze market sentiment based on these LIVE market-derived fear and greed indicators for {assetClass} (benchmark {benchmark}):
+
+Composite Fear & Greed Index (live market composite): {fearGreedValue:F1}/100
 - 0-25: Extreme Fear
 - 25-45: Fear  
 - 45-55: Neutral
 - 55-75: Greed
 - 75-100: Extreme Greed
 
-Volatility Index: {volatilityIndex:F1}
-Market Momentum (7-day): {marketMomentum:F1}%
+{(liveVix.HasValue ? "CBOE VIX" : $"{benchmark} 21D Realized Vol")}: {volatilityIndex:F1}
+{benchmark} 7-Day Momentum: {mom7dPct:+0.0;-0.0}%
+{benchmark} vs 125D Trend SMA: {trend125Pct:+0.0;-0.0}%
 
 You must provide your analysis in this EXACT format:
 
@@ -444,20 +505,35 @@ Instructions:
 - CONFIDENCE: Based on clarity of signals
 - Consider contrarian indicators (extreme fear = buying opportunity)
 - High volatility typically indicates fear/uncertainty
-
-Example format:
-SENTIMENT_SCORE: -0.2
-CONFIDENCE: 0.5
 ";
 
-            var function = _kernel.CreateFunctionFromPrompt(prompt);
-            var result = await _kernel.InvokeAsync(function);
-            
-            return ParseSentimentResult(result.ToString(), "Fear & Greed");
+            try
+            {
+                var function = _kernel.CreateFunctionFromPrompt(prompt);
+                var result = await _kernel.InvokeAsync(function);
+                return ParseSentimentResult(result.ToString(), "Fear & Greed (Live Market)");
+            }
+            catch (Exception llmEx)
+            {
+                _logger.LogWarning(llmEx, "LLM call failed for Fear & Greed; returning deterministic live-market score");
+                double score = Math.Round(Math.Clamp((fearGreedValue - 50.0) / 50.0, -1.0, 1.0), 3);
+                string label = fearGreedValue >= 75 ? "Extreme Greed"
+                    : fearGreedValue >= 55 ? "Greed"
+                    : fearGreedValue <= 25 ? "Extreme Fear"
+                    : fearGreedValue <= 45 ? "Fear" : "Neutral";
+                return new SentimentData
+                {
+                    Source = "Fear & Greed (Live Market)",
+                    Score = score,
+                    Confidence = 0.75,
+                    Label = label,
+                    Analysis = $"Live market composite {fearGreedValue:F1}/100 ({benchmark} 7D {mom7dPct:+0.0;-0.0}%, trend vs 125D {trend125Pct:+0.0;-0.0}%, vol {volatilityIndex:F1})."
+                };
+            }
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to analyze fear & greed index");
+            _logger.LogError(ex, "Failed to analyze live fear & greed index");
             return new SentimentData { Source = "Fear & Greed", Score = 0, Confidence = 0 };
         }
     }

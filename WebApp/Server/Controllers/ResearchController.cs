@@ -902,6 +902,13 @@ Keep it concise and actionable. Focus on what's useful for quantitative research
                 var videoId = ExtractVideoId(request.VideoUrl);
                 var metadata = await _youtubeAnalysisService.GetVideoMetadataAsync(videoId);
 
+                if (string.IsNullOrWhiteSpace(transcript) ||
+                    transcript.StartsWith("No captions/transcript available", StringComparison.OrdinalIgnoreCase) ||
+                    transcript.StartsWith("Error fetching transcript", StringComparison.OrdinalIgnoreCase))
+                {
+                    return StatusCode(422, new { error = transcript, videoId, title = metadata.Name ?? "Unknown" });
+                }
+
                 return Ok(new
                 {
                     VideoId = videoId,
@@ -925,19 +932,29 @@ Keep it concise and actionable. Focus on what's useful for quantitative research
                 var combinedTranscript = string.Join("\n\n═══════════════════════\n\n", 
                     request.Videos.Select(v => $"Video: {v.Title}\n\n{v.Transcript}"));
 
-                var prompt = $@"Analyze the following video transcript and provide comprehensive trading signals and market insights:
+                var videoTitles = string.Join(" ", request.Videos.Select(v => v.Title).Where(t => !string.IsNullOrWhiteSpace(t))).Trim();
+                var liveGrounding = !string.IsNullOrWhiteSpace(videoTitles)
+                    ? await _feenRAGenticService.FetchLiveEntityGroundingAsync($"{videoTitles} stock ticker market news")
+                    : string.Empty;
 
+                var today = DateTime.UtcNow.ToString("yyyy-MM-dd");
+                var prompt = $@"Current UTC Date: {today}
+Analyze the following video transcript(s) and provide comprehensive trading signals and market insights.
+
+{(string.IsNullOrWhiteSpace(liveGrounding) ? "" : $"[LIVE MARKET & ENTITY VERIFICATION ({today})]:\n{liveGrounding}\n\n")}[VIDEO TRANSCRIPT(S)]:
 {combinedTranscript}
 
-IMPORTANT: Cite specific quotes from the transcript to support your analysis. Use direct quotes in ""quotation marks"" when referencing key statements.
+IMPORTANT:
+- Cite specific quotes from the transcript in ""quotation marks"" to support your analysis.
+- Today is {today}. NEVER assert from outdated model memory that any company mentioned is ""privately held"" or ""not publicly traded"" — rely ONLY on the live verification block above or live tool lookups for current listing/ticker status.
 
 Please provide:
 1. **Key Trading Signals**: Specific actionable signals (bullish/bearish) with reasoning - CITE DIRECT QUOTES from the transcript
 2. **Market Sentiment**: Overall market sentiment from the content - Include specific quotes that reveal sentiment
 3. **Risk Factors**: Important risks or concerns mentioned - Quote the speaker's exact words
 4. **Time Horizon**: Short-term vs long-term implications
-5. **Asset Classes**: Which markets/assets are discussed (stocks, forex, commodities, crypto) - Quote specific mentions
-6. **Key Quotes**: Extract 5-7 important quotes that reveal market outlook, policy changes, or trading opportunities
+5. **Asset Classes & Tickers**: Which markets, sectors, suppliers, and listed tickers are implicated (cross-checked against live data)
+6. **Key Quotes**: Extract 5-7 important quotes that reveal market outlook, milestones, policy changes, or trading opportunities
 7. **Key Insights**: Most important takeaways for traders
 
 Format your response in clear sections with bullet points. Always include relevant quotes to support your analysis.";
@@ -968,9 +985,16 @@ Format your response in clear sections with bullet points. Always include releva
                     ? $"\n\nPrevious questions: {string.Join(", ", request.ConversationHistory)}"
                     : "";
 
-                var prompt = $@"You are a professional trading analyst with expertise in financial markets, technical analysis, and trading strategies.
+                var today = DateTime.UtcNow.ToString("yyyy-MM-dd");
+                var liveGrounding = !string.IsNullOrWhiteSpace(request.Question)
+                    ? await _feenRAGenticService.FetchLiveEntityGroundingAsync(request.Question)
+                    : string.Empty;
 
-Based on the following video content, answer the user's question:
+                var prompt = $@"Current UTC Date: {today}
+You are a professional trading analyst with expertise in financial markets, technical analysis, and trading strategies.
+NEVER rely on outdated training memory for whether a company is private or publicly traded, IPO status, or current market prices — use ONLY the live verification data below and live tool results.
+
+{(string.IsNullOrWhiteSpace(liveGrounding) ? "" : $"[LIVE MARKET & ENTITY VERIFICATION ({today})]:\n{liveGrounding}\n\n")}Based on the following video content, answer the user's question:
 
 {combinedTranscript}
 
@@ -979,7 +1003,7 @@ Based on the following video content, answer the user's question:
 User Question: {request.Question}
 
 Provide a clear, actionable answer that:
-- Addresses the specific question
+- Addresses the specific question directly
 - References relevant parts of the video content
 - Includes specific trading signals or insights when applicable
 - Uses proper formatting (bullet points, sections, etc.)

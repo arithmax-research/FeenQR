@@ -305,12 +305,17 @@ namespace QuantResearchAgent.Controllers
             try
             {
                 var client = _httpClientFactory.CreateClient();
-                var endDate = DateTime.Now;
-                var startDate = endDate.AddDays(-days - 100);
-                
-                var url = $"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?period1={((DateTimeOffset)startDate).ToUnixTimeSeconds()}&period2={((DateTimeOffset)endDate).ToUnixTimeSeconds()}&interval=1d";
-                
-                var response = await client.GetAsync(url);
+                var yahooSym = (symbol ?? "SPY").Trim().ToUpperInvariant().Replace('.', '-');
+                if (yahooSym.EndsWith("USDT", StringComparison.OrdinalIgnoreCase))
+                    yahooSym = yahooSym[..^4] + "-USD";
+
+                var endDate = DateTime.UtcNow;
+                var startDate = endDate.AddDays(-Math.Max(days * 2, days + 150));
+                var url = $"https://query1.finance.yahoo.com/v8/finance/chart/{Uri.EscapeDataString(yahooSym)}?period1={((DateTimeOffset)startDate).ToUnixTimeSeconds()}&period2={((DateTimeOffset)endDate).ToUnixTimeSeconds()}&interval=1d";
+
+                using var reqMsg = new HttpRequestMessage(HttpMethod.Get, url);
+                reqMsg.Headers.UserAgent.ParseAdd("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36");
+                using var response = await client.SendAsync(reqMsg);
                 if (!response.IsSuccessStatusCode)
                     return Array.Empty<double>();
 

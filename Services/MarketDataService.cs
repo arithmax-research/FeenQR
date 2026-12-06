@@ -20,6 +20,19 @@ public class MarketDataService
     // ...existing code...
     private readonly ConcurrentDictionary<string, MarketData> _marketDataCache = new();
     private readonly ConcurrentDictionary<string, List<MarketData>> _historicalDataCache = new();
+    private static readonly HttpClient YahooChartClient = CreateYahooChartClient();
+
+    private static HttpClient CreateYahooChartClient()
+    {
+        var handler = new SocketsHttpHandler
+        {
+            AutomaticDecompression = System.Net.DecompressionMethods.GZip | System.Net.DecompressionMethods.Deflate,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        };
+        var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36");
+        return client;
+    }
 
     public MarketDataService(ILogger<MarketDataService> logger, IConfiguration configuration, AlpacaService alpacaService, LeanDataService leanDataService, AchestService? achestService = null)
     {
@@ -515,25 +528,34 @@ public class MarketDataService
                 }
             }
 
-            if (symbol.Contains("USDT") || symbol.Contains("BTC") || symbol.Contains("ETH"))
+            if (symbol.Contains("USDT", StringComparison.OrdinalIgnoreCase))
             {
-                return await FetchBinanceHistoricalDataAsync(symbol, limit);
+                var binance = await FetchBinanceHistoricalDataAsync(symbol, limit);
+                if (binance != null && binance.Any()) return binance;
+                var yahooCrypto = await FetchYahooFinanceHistoricalData(symbol.Replace("USDT", "-USD", StringComparison.OrdinalIgnoreCase), limit);
+                if (yahooCrypto != null && yahooCrypto.Any()) return yahooCrypto;
+                return null;
             }
             else
             {
-                // Try Alpaca first for US stocks
-                _logger.LogInformation($"Fetching historical data for {symbol} from Alpaca API");
+                // Live Yahoo Finance v8 daily bars (works for equities, ETFs, indices, FX, crypto — no broker keys needed)
+                var yahooData = await FetchYahooFinanceHistoricalData(symbol, limit);
+                if (yahooData != null && yahooData.Any())
+                {
+                    return yahooData;
+                }
+
+                // Fallback to Alpaca if configured
                 var alpacaData = await FetchAlpacaHistoricalDataAsync(symbol, limit);
                 if (alpacaData != null && alpacaData.Any())
                 {
                     return alpacaData;
                 }
-                
-                // Fall back to local data if Alpaca fails
+
+                // Final fallback to local data
                 var data = FetchStockHistoricalData(symbol, limit);
                 if (data != null && data.Any())
                 {
-                    // Filter: exclude the most recent minute, and only include up to 5 years ago
                     var now = DateTime.UtcNow;
                     var fiveYearsAgo = now.AddYears(-5);
                     data = data.Where(d => d.Timestamp < now.AddMinutes(-1) && d.Timestamp >= fiveYearsAgo)
@@ -542,7 +564,7 @@ public class MarketDataService
                                .ToList();
                     return data;
                 }
-                
+
                 _logger.LogWarning($"No historical data found for {symbol} from any source");
                 return null;
             }
@@ -553,34 +575,84 @@ public class MarketDataService
             return null;
         }
     }
-    // Fallback: fetch historical data from Yahoo Finance (using YahooFinanceApi)
+
+    // Live historical daily bars via Yahoo Finance v8 chart API (reliable, no API key required)
     private async Task<List<MarketData>?> FetchYahooFinanceHistoricalData(string symbol, int limit)
     {
         try
         {
-            // Use YahooFinanceApi NuGet package (add to your project if not present)
-            var start = DateTime.UtcNow.AddYears(-5);
-            var end = DateTime.UtcNow.AddMinutes(-1);
-            var history = await Yahoo.GetHistoricalAsync(symbol, start, end, Period.Daily);
-            var data = history.Select(bar => new MarketData
+            var yahooSym = symbol.Trim().ToUpperInvariant().Replace('.', '-');
+            var range = limit > 1250 ? "10y" : limit > 500 ? "5y" : limit > 250 ? "2y" : "1y";
+            var url = $"https://query1.finance.yahoo.com/v8/finance/chart/{Uri.EscapeDataString(yahooSym)}?range={range}&interval=1d";
+            using var resp = await YahooChartClient.GetAsync(url);
+            if (!resp.IsSuccessStatusCode)
             {
-                Symbol = symbol.ToUpper(),
-                Price = (double)bar.Close,
-                Volume = (double)bar.Volume,
-                High24h = (double)bar.High,
-                Low24h = (double)bar.Low,
-                Change24h = (double)(bar.Close - bar.Open),
-                Timestamp = bar.DateTime
-            })
-            .OrderBy(d => d.Timestamp)
-            .TakeLast(limit)
-            .ToList();
-            _logger.LogInformation($"Fetched {data.Count} bars from Yahoo Finance for {symbol}");
-            return data;
+                _logger.LogDebug("Yahoo v8 chart returned HTTP {Status} for {Symbol}", (int)resp.StatusCode, yahooSym);
+                return null;
+            }
+
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            if (!doc.RootElement.TryGetProperty("chart", out var chartEl) ||
+                !chartEl.TryGetProperty("result", out var results) ||
+                results.ValueKind != JsonValueKind.Array ||
+                results.GetArrayLength() == 0)
+            {
+                return null;
+            }
+
+            var res = results[0];
+            if (!res.TryGetProperty("timestamp", out var tsArr) ||
+                !res.TryGetProperty("indicators", out var indEl) ||
+                !indEl.TryGetProperty("quote", out var qArr) ||
+                qArr.GetArrayLength() == 0)
+            {
+                return null;
+            }
+
+            var quote = qArr[0];
+            quote.TryGetProperty("open", out var opens);
+            quote.TryGetProperty("high", out var highs);
+            quote.TryGetProperty("low", out var lows);
+            quote.TryGetProperty("close", out var closes);
+            quote.TryGetProperty("volume", out var vols);
+
+            var data = new List<MarketData>();
+            int len = tsArr.GetArrayLength();
+            for (int i = 0; i < len; i++)
+            {
+                if (closes.ValueKind != JsonValueKind.Array || i >= closes.GetArrayLength() || closes[i].ValueKind != JsonValueKind.Number)
+                    continue;
+                double close = closes[i].GetDouble();
+                if (close <= 0) continue;
+                double open = opens.ValueKind == JsonValueKind.Array && i < opens.GetArrayLength() && opens[i].ValueKind == JsonValueKind.Number ? opens[i].GetDouble() : close;
+                double high = highs.ValueKind == JsonValueKind.Array && i < highs.GetArrayLength() && highs[i].ValueKind == JsonValueKind.Number ? highs[i].GetDouble() : Math.Max(open, close);
+                double low = lows.ValueKind == JsonValueKind.Array && i < lows.GetArrayLength() && lows[i].ValueKind == JsonValueKind.Number ? lows[i].GetDouble() : Math.Min(open, close);
+                double vol = vols.ValueKind == JsonValueKind.Array && i < vols.GetArrayLength() && vols[i].ValueKind == JsonValueKind.Number ? vols[i].GetDouble() : 0;
+                var dt = DateTimeOffset.FromUnixTimeSeconds(tsArr[i].GetInt64()).UtcDateTime;
+
+                data.Add(new MarketData
+                {
+                    Symbol = symbol.ToUpperInvariant(),
+                    Source = "yahoo",
+                    Price = close,
+                    Open = open,
+                    Close = close,
+                    Volume = vol,
+                    High24h = high,
+                    Low24h = low,
+                    Change24h = close - open,
+                    ChangePercent24h = open > 0 ? ((close - open) / open) * 100.0 : 0,
+                    Timestamp = dt
+                });
+            }
+
+            var trimmed = data.OrderBy(d => d.Timestamp).TakeLast(limit).ToList();
+            _logger.LogInformation("Fetched {Count} daily bars from Yahoo v8 for {Symbol}", trimmed.Count, symbol);
+            return trimmed;
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, $"Error fetching Yahoo Finance data for {symbol}");
+            _logger.LogError(ex, "Error fetching Yahoo Finance v8 historical data for {Symbol}", symbol);
             return null;
         }
     }

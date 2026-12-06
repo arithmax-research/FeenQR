@@ -15,6 +15,7 @@ namespace QuantResearchAgent.Services
         private readonly string _apiKey;
         private readonly AchestService? _achest;
         private const string BaseUrl = "https://api.polygon.io";
+        private static long _rateLimitedUntilTicks;
 
         public PolygonService(HttpClient httpClient, ILogger<PolygonService> logger, IConfiguration configuration, AchestService? achest = null)
         {
@@ -22,6 +23,40 @@ namespace QuantResearchAgent.Services
             _logger = logger;
             _apiKey = configuration["Polygon:ApiKey"] ?? string.Empty;
             _achest = achest;
+        }
+
+        private async Task<string?> SendPolygonGetAsync(string url, string context)
+        {
+            if (string.IsNullOrWhiteSpace(_apiKey))
+                return null;
+
+            var nowTicks = DateTime.UtcNow.Ticks;
+            if (nowTicks < Interlocked.Read(ref _rateLimitedUntilTicks))
+                return null;
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _apiKey);
+            using var httpResponse = await _httpClient.SendAsync(request);
+            var responseBody = await httpResponse.Content.ReadAsStringAsync();
+
+            if (httpResponse.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+            {
+                var until = DateTime.UtcNow.AddSeconds(65).Ticks;
+                var prev = Interlocked.Exchange(ref _rateLimitedUntilTicks, until);
+                if (nowTicks >= prev)
+                {
+                    _logger.LogWarning("Polygon API rate limit hit (429 TooManyRequests) during {Context}; pausing Polygon calls for 65s and falling back to other sources", context);
+                }
+                return null;
+            }
+
+            if (!httpResponse.IsSuccessStatusCode)
+            {
+                _logger.LogDebug("Polygon API non-success ({StatusCode}) during {Context}", (int)httpResponse.StatusCode, context);
+                return null;
+            }
+
+            return responseBody;
         }
 
         /// <summary>
@@ -57,17 +92,9 @@ namespace QuantResearchAgent.Services
             {
                 // Use previous close endpoint which is available on free tier
                 var url = $"{BaseUrl}/v2/aggs/ticker/{symbol}/prev?adjusted=true";
-                var request = new HttpRequestMessage(HttpMethod.Get, url);
-                request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _apiKey);
-                var httpResponse = await _httpClient.SendAsync(request);
-                var responseBody = await httpResponse.Content.ReadAsStringAsync();
-                if (!httpResponse.IsSuccessStatusCode)
-                {
-                    var errorMsg = $"Polygon API error: StatusCode={httpResponse.StatusCode}, Body={responseBody}";
-                    _logger.LogError(errorMsg);
-                    Console.WriteLine(errorMsg);
+                var responseBody = await SendPolygonGetAsync(url, $"GetQuote({symbol})");
+                if (string.IsNullOrEmpty(responseBody))
                     return null;
-                }
                 var result = JsonSerializer.Deserialize<PolygonPrevCloseResponse>(responseBody);
                 if (result?.Results != null && result.Results.Count > 0)
                 {
@@ -84,8 +111,7 @@ namespace QuantResearchAgent.Services
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error getting quote for {Symbol}. Note: Free tier has limited access to real-time data.", symbol);
-                Console.WriteLine($"Polygon API exception: {ex.Message}");
+                _logger.LogDebug("Polygon quote fetch failed for {Symbol}: {Message}", symbol, ex.Message);
                 return null;
             }
         }
@@ -126,23 +152,15 @@ namespace QuantResearchAgent.Services
             {
                 var dateStr = date.ToString("yyyy-MM-dd");
                 var url = $"{BaseUrl}/v1/open-close/{symbol}/{dateStr}?adjusted=true";
-                var request = new HttpRequestMessage(HttpMethod.Get, url);
-                request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _apiKey);
-                var httpResponse = await _httpClient.SendAsync(request);
-                var responseBody = await httpResponse.Content.ReadAsStringAsync();
-                if (!httpResponse.IsSuccessStatusCode)
-                {
-                    var errorMsg = $"Polygon API error: StatusCode={httpResponse.StatusCode}, Body={responseBody}";
-                    _logger.LogError(errorMsg);
-                    Console.WriteLine(errorMsg);
+                var responseBody = await SendPolygonGetAsync(url, $"GetDailyBar({symbol})");
+                if (string.IsNullOrEmpty(responseBody))
                     return null;
-                }
                 var result = JsonSerializer.Deserialize<PolygonDailyBar>(responseBody);
                 return result;
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error getting daily bar for {Symbol} on {Date}", symbol, date);
+                _logger.LogDebug("Polygon daily bar fetch failed for {Symbol} on {Date}: {Message}", symbol, date, ex.Message);
                 return null;
             }
         }
@@ -194,23 +212,15 @@ namespace QuantResearchAgent.Services
                 var toStr = to.Value.ToString("yyyy-MM-dd");
                 
                 var url = $"{BaseUrl}/v2/aggs/ticker/{symbol}/range/{multiplier}/{timespan}/{fromStr}/{toStr}?adjusted=true&sort=asc&limit={limit}";
-                var request = new HttpRequestMessage(HttpMethod.Get, url);
-                request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _apiKey);
-                var httpResponse = await _httpClient.SendAsync(request);
-                var responseBody = await httpResponse.Content.ReadAsStringAsync();
-                if (!httpResponse.IsSuccessStatusCode)
-                {
-                    var errorMsg = $"Polygon API error: StatusCode={httpResponse.StatusCode}, Body={responseBody}";
-                    _logger.LogError(errorMsg);
-                    Console.WriteLine(errorMsg);
+                var responseBody = await SendPolygonGetAsync(url, $"GetAggregates({symbol})");
+                if (string.IsNullOrEmpty(responseBody))
                     return new List<PolygonAggregateBar>();
-                }
                 var result = JsonSerializer.Deserialize<PolygonAggregatesResponse>(responseBody);
                 return result?.Results ?? new List<PolygonAggregateBar>();
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error getting aggregates for {Symbol}", symbol);
+                _logger.LogDebug("Polygon aggregates fetch failed for {Symbol}: {Message}", symbol, ex.Message);
                 return new List<PolygonAggregateBar>();
             }
         }
@@ -238,23 +248,15 @@ namespace QuantResearchAgent.Services
                 }
                 
                 var url = $"{BaseUrl}/v2/reference/news?{string.Join("&", queryParams)}";
-                var request = new HttpRequestMessage(HttpMethod.Get, url);
-                request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _apiKey);
-                var httpResponse = await _httpClient.SendAsync(request);
-                var responseBody = await httpResponse.Content.ReadAsStringAsync();
-                if (!httpResponse.IsSuccessStatusCode)
-                {
-                    var errorMsg = $"Polygon API error: StatusCode={httpResponse.StatusCode}, Body={responseBody}";
-                    _logger.LogError(errorMsg);
-                    Console.WriteLine(errorMsg);
+                var responseBody = await SendPolygonGetAsync(url, $"GetNews({ticker ?? "all"})");
+                if (string.IsNullOrEmpty(responseBody))
                     return new List<PolygonNewsArticle>();
-                }
                 var result = JsonSerializer.Deserialize<PolygonNewsResponse>(responseBody);
                 return result?.Results ?? new List<PolygonNewsArticle>();
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error getting news for ticker {Ticker}", ticker);
+                _logger.LogDebug("Polygon news fetch failed for {Ticker}: {Message}", ticker, ex.Message);
                 return new List<PolygonNewsArticle>();
             }
         }
@@ -267,23 +269,15 @@ namespace QuantResearchAgent.Services
             try
             {
                 var url = $"{BaseUrl}/vX/reference/financials?ticker={symbol}&limit={limit}";
-                var request = new HttpRequestMessage(HttpMethod.Get, url);
-                request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _apiKey);
-                var httpResponse = await _httpClient.SendAsync(request);
-                var responseBody = await httpResponse.Content.ReadAsStringAsync();
-                if (!httpResponse.IsSuccessStatusCode)
-                {
-                    var errorMsg = $"Polygon API error: StatusCode={httpResponse.StatusCode}, Body={responseBody}";
-                    _logger.LogError(errorMsg);
-                    Console.WriteLine(errorMsg);
+                var responseBody = await SendPolygonGetAsync(url, $"GetFinancials({symbol})");
+                if (string.IsNullOrEmpty(responseBody))
                     return null;
-                }
                 var result = JsonSerializer.Deserialize<PolygonFinancialsResponse>(responseBody);
                 return result?.Results?.FirstOrDefault();
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error getting financials for {Symbol}", symbol);
+                _logger.LogDebug("Polygon financials fetch failed for {Symbol}: {Message}", symbol, ex.Message);
                 return null;
             }
         }
@@ -296,23 +290,15 @@ namespace QuantResearchAgent.Services
             try
             {
                 var url = $"{BaseUrl}/v1/marketstatus/now";
-                var request = new HttpRequestMessage(HttpMethod.Get, url);
-                request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _apiKey);
-                var httpResponse = await _httpClient.SendAsync(request);
-                var responseBody = await httpResponse.Content.ReadAsStringAsync();
-                if (!httpResponse.IsSuccessStatusCode)
-                {
-                    var errorMsg = $"Polygon API error: StatusCode={httpResponse.StatusCode}, Body={responseBody}";
-                    _logger.LogError(errorMsg);
-                    Console.WriteLine(errorMsg);
+                var responseBody = await SendPolygonGetAsync(url, "GetMarketStatus");
+                if (string.IsNullOrEmpty(responseBody))
                     return null;
-                }
                 var result = JsonSerializer.Deserialize<PolygonMarketStatus>(responseBody);
                 return result;
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error getting market status");
+                _logger.LogDebug("Polygon market status fetch failed: {Message}", ex.Message);
                 return null;
             }
         }

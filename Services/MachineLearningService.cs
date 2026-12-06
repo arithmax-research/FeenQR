@@ -79,11 +79,12 @@ public class MachineLearningService
             RollingStatistics = new Dictionary<string, List<double>>()
         };
 
-        // Calculate technical indicators
-        var closes = data.Select(d => d.Close).ToList();
+        // Calculate technical indicators (use Close with Price fallback)
+        var closes = data.Select(d => d.Close > 0 ? d.Close : d.Price).ToList();
         result.TechnicalIndicators["SMA_5"] = CalculateSMA(closes, 5);
         result.TechnicalIndicators["SMA_20"] = CalculateSMA(closes, 20);
         result.TechnicalIndicators["RSI_14"] = CalculateRSI(closes, 14);
+        result.TechnicalIndicators["Close"] = closes;
         
         // Lagged features
         for (int lag = 1; lag <= 5; lag++)
@@ -113,56 +114,63 @@ public class MachineLearningService
             return result;
         }
 
-        // Use the next period's close price as target (for regression)
-        var targetValues = new List<double>();
-        
-        // Get close prices from technical indicators or use first available feature
+        // Compute true next-day forward return target: (Close[t+1] - Close[t]) / Close[t]
         var allFeatureData = new Dictionary<string, List<double>>();
-        
         foreach (var kvp in featureData.TechnicalIndicators)
         {
-            allFeatureData[kvp.Key] = kvp.Value;
+            if (!kvp.Key.Equals("Close", StringComparison.OrdinalIgnoreCase))
+                allFeatureData[kvp.Key] = kvp.Value;
         }
-        foreach (var kvp in featureData.LaggedFeatures)
-        {
-            allFeatureData[kvp.Key] = kvp.Value;
-        }
-        foreach (var kvp in featureData.RollingStatistics)
-        {
-            allFeatureData[kvp.Key] = kvp.Value;
-        }
+        foreach (var kvp in featureData.LaggedFeatures) allFeatureData[kvp.Key] = kvp.Value;
+        foreach (var kvp in featureData.RollingStatistics) allFeatureData[kvp.Key] = kvp.Value;
 
-        // For target, try to get Close_Lag_1 (next period's close)
-        if (allFeatureData.ContainsKey("Close_Lag_1"))
+        if (!featureData.TechnicalIndicators.TryGetValue("Close", out var closes) || closes.Count < 10)
         {
-            targetValues = allFeatureData["Close_Lag_1"].Where(v => !double.IsNaN(v)).ToList();
-        }
-        else if (allFeatureData.Any())
-        {
-            // Use first feature as proxy target
-            targetValues = allFeatureData.First().Value.Where(v => !double.IsNaN(v)).ToList();
-        }
-
-        if (targetValues.Count == 0)
-        {
-            _logger.LogWarning("No valid target values for feature importance");
+            _logger.LogWarning("No Close series available for forward-return feature importance");
             return result;
         }
 
-        // Calculate correlation for each feature
+        int n = closes.Count;
+        var forwardReturns = new double[n];
+        for (int i = 0; i < n - 1; i++)
+        {
+            forwardReturns[i] = closes[i] > 0 && closes[i + 1] > 0 ? (closes[i + 1] - closes[i]) / closes[i] : double.NaN;
+        }
+        forwardReturns[n - 1] = double.NaN;
+
+        // Calculate pair-aligned Information Coefficient (|Pearson(feature_t, forwardReturn_{t+1})|)
         foreach (var kvp in allFeatureData)
         {
-            var featureName = kvp.Key;
-            var featureValues = kvp.Value.Where(v => !double.IsNaN(v)).ToList();
-            
-            if (featureValues.Count == targetValues.Count && featureValues.Count > 1)
+            var xs = new List<double>();
+            var ys = new List<double>();
+            int len = Math.Min(kvp.Value.Count, n - 1);
+            for (int i = 0; i < len; i++)
             {
-                var correlation = Math.Abs(CalculateCorrelation(featureValues, targetValues));
-                result.FeatureScores[featureName] = correlation;
+                double x = kvp.Value[i];
+                double y = forwardReturns[i];
+                if (double.IsFinite(x) && double.IsFinite(y))
+                {
+                    // Normalize price-level features relative to Close[t] so IC measures stationary signal
+                    if (kvp.Key.StartsWith("SMA_", StringComparison.OrdinalIgnoreCase) ||
+                        kvp.Key.StartsWith("Close_Lag_", StringComparison.OrdinalIgnoreCase) ||
+                        kvp.Key.StartsWith("Rolling_Mean_", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (closes[i] <= 0) continue;
+                        x = (closes[i] / Math.Max(1e-9, x)) - 1.0;
+                    }
+                    xs.Add(x);
+                    ys.Add(y);
+                }
+            }
+
+            if (xs.Count >= 10)
+            {
+                var ic = Math.Abs(CalculateCorrelation(xs, ys));
+                result.FeatureScores[kvp.Key] = double.IsFinite(ic) ? Math.Round(ic, 4) : 0.0;
             }
             else
             {
-                result.FeatureScores[featureName] = 0.0;
+                result.FeatureScores[kvp.Key] = 0.0;
             }
         }
 
@@ -265,30 +273,33 @@ public class MachineLearningService
     {
         var data = new List<MLModelData>();
         var count = featureData.Dates.Count;
+        var hasCloses = featureData.TechnicalIndicators.TryGetValue("Close", out var closes) && closes.Count == count;
 
-        for (int i = 0; i < count; i++)
+        // Predict strictly forward next-day return (zero lookahead leakage!) using stationary features
+        for (int i = 0; i < count - 1; i++)
         {
-            // Skip rows with NaN values
             var sma5 = featureData.TechnicalIndicators["SMA_5"][i];
             var sma20 = featureData.TechnicalIndicators["SMA_20"][i];
             var rsi = featureData.TechnicalIndicators["RSI_14"][i];
             var closeLag1 = featureData.LaggedFeatures["Close_Lag_1"][i];
             var rollingMean = featureData.RollingStatistics["Rolling_Mean_5"][i];
+            var curClose = hasCloses ? closes![i] : rollingMean;
+            var nextClose = hasCloses ? closes![i + 1] : featureData.LaggedFeatures["Close_Lag_1"][Math.Min(i + 2, count - 1)];
 
-            if (!double.IsNaN(sma5) && !double.IsNaN(sma20) && !double.IsNaN(rsi) && 
-                !double.IsNaN(closeLag1) && !double.IsNaN(rollingMean))
+            if (!double.IsNaN(sma5) && !double.IsNaN(sma20) && !double.IsNaN(rsi) &&
+                !double.IsNaN(closeLag1) && !double.IsNaN(rollingMean) &&
+                curClose > 0 && closeLag1 > 0 && nextClose > 0 && sma5 > 0 && sma20 > 0)
             {
-                // Use next period's close as label (for prediction)
-                var label = i < count - 1 ? closeLag1 : sma5; // Fallback for last row
-                
+                // Stationary inputs: relative moving-average gaps, normalized RSI, 1-day momentum
+                double nextReturn = (nextClose - curClose) / curClose;
                 data.Add(new MLModelData
                 {
-                    SMA_5 = (float)sma5,
-                    SMA_20 = (float)sma20,
-                    RSI_14 = (float)rsi,
-                    Close_Lag_1 = (float)closeLag1,
-                    Rolling_Mean_5 = (float)rollingMean,
-                    Label = (float)label
+                    SMA_5 = (float)((curClose / sma5) - 1.0),
+                    SMA_20 = (float)((curClose / sma20) - 1.0),
+                    RSI_14 = (float)(rsi / 100.0),
+                    Close_Lag_1 = (float)((curClose / closeLag1) - 1.0),
+                    Rolling_Mean_5 = (float)((curClose / rollingMean) - 1.0),
+                    Label = (float)nextReturn
                 });
             }
         }
@@ -378,11 +389,19 @@ public class MachineLearningService
         var models = new List<ModelResult>();
         var featureCols = new[] { "SMA_5", "SMA_20", "RSI_14", "Close_Lag_1", "Rolling_Mean_5" };
 
-        // Test different ML.NET trainers
+        // Test multiple real ML.NET trainers with distinct regularization & optimization algorithms
         var trainers = new (string Name, Func<Microsoft.ML.IEstimator<Microsoft.ML.ITransformer>> Creator)[]
         {
-            ("Sdca", () => _mlContext.Transforms.Concatenate("Features", featureCols)
-                .Append(_mlContext.Regression.Trainers.Sdca(labelColumnName: "Label", featureColumnName: "Features")))
+            ("SDCA_L2_0.001", () => _mlContext.Transforms.Concatenate("Features", featureCols)
+                .Append(_mlContext.Regression.Trainers.Sdca(labelColumnName: "Label", featureColumnName: "Features", l2Regularization: 0.001f, l1Regularization: 0f))),
+            ("SDCA_L2_0.01", () => _mlContext.Transforms.Concatenate("Features", featureCols)
+                .Append(_mlContext.Regression.Trainers.Sdca(labelColumnName: "Label", featureColumnName: "Features", l2Regularization: 0.01f, l1Regularization: 0f))),
+            ("SDCA_L2_0.1", () => _mlContext.Transforms.Concatenate("Features", featureCols)
+                .Append(_mlContext.Regression.Trainers.Sdca(labelColumnName: "Label", featureColumnName: "Features", l2Regularization: 0.1f, l1Regularization: 0f))),
+            ("SDCA_ElasticNet", () => _mlContext.Transforms.Concatenate("Features", featureCols)
+                .Append(_mlContext.Regression.Trainers.Sdca(labelColumnName: "Label", featureColumnName: "Features", l2Regularization: 0.05f, l1Regularization: 0.01f))),
+            ("OnlineGradientDescent", () => _mlContext.Transforms.Concatenate("Features", featureCols)
+                .Append(_mlContext.Regression.Trainers.OnlineGradientDescent(labelColumnName: "Label", featureColumnName: "Features"))),
         };
 
         await Task.Run(() =>
@@ -391,21 +410,24 @@ public class MachineLearningService
             {
                 try
                 {
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
                     var (name, creator) = trainers[i];
                     var pipeline = creator();
                     var model = pipeline.Fit(trainDataView);
                     var predictions = model.Transform(testDataView);
                     var metrics = _mlContext.Regression.Evaluate(predictions, labelColumnName: "Label");
+                    sw.Stop();
 
                     models.Add(new ModelResult
                     {
                         ModelType = name,
+                        TrainingTime = sw.Elapsed,
                         Performance = new ModelPerformance
                         {
-                            Score = metrics.RSquared,
-                            MSE = metrics.MeanSquaredError,
-                            MAE = metrics.MeanAbsoluteError,
-                            R2 = metrics.RSquared
+                            Score = double.IsFinite(metrics.RSquared) ? Math.Round(metrics.RSquared, 4) : 0,
+                            MSE = double.IsFinite(metrics.MeanSquaredError) ? Math.Round(metrics.MeanSquaredError, 6) : 0,
+                            MAE = double.IsFinite(metrics.MeanAbsoluteError) ? Math.Round(metrics.MeanAbsoluteError, 6) : 0,
+                            R2 = double.IsFinite(metrics.RSquared) ? Math.Round(metrics.RSquared, 4) : 0
                         }
                     });
                 }
@@ -426,9 +448,59 @@ public class MachineLearningService
         return new AutoMLResult
         {
             BestModel = bestModel,
+            AllModelResults = models,
             ModelsTested = models.Count,
             ExecutionTime = DateTime.UtcNow
         };
+    }
+
+    /// <summary>
+    /// Real ML.NET grid-search hyperparameter optimization evaluated on chronological 80/20 out-of-sample split.
+    /// </summary>
+    public List<(Dictionary<string, object> Params, double Score, double DurationMs)> RunHyperparameterGridSearch(
+        FeatureEngineeringResult featureData,
+        string modelType,
+        int maxTrials = 9)
+    {
+        var allData = PrepareMLData(featureData);
+        if (allData.Count < 15)
+            throw new InvalidOperationException("Insufficient samples for hyperparameter grid search.");
+
+        var trainSize = (int)(allData.Count * 0.8);
+        var trainView = _mlContext.Data.LoadFromEnumerable(allData.Take(trainSize));
+        var testView = _mlContext.Data.LoadFromEnumerable(allData.Skip(trainSize));
+        var featureCols = new[] { "SMA_5", "SMA_20", "RSI_14", "Close_Lag_1", "Rolling_Mean_5" };
+
+        var l2Grid = new[] { 0.0001f, 0.001f, 0.01f, 0.05f, 0.1f, 0.5f };
+        var l1Grid = new[] { 0f, 0.001f, 0.01f };
+        var trials = new List<(Dictionary<string, object>, double, double)>();
+
+        foreach (var l2 in l2Grid)
+        {
+            foreach (var l1 in l1Grid)
+            {
+                if (trials.Count >= Math.Max(1, maxTrials)) break;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var pipeline = _mlContext.Transforms.Concatenate("Features", featureCols)
+                    .Append(_mlContext.Regression.Trainers.Sdca(
+                        labelColumnName: "Label",
+                        featureColumnName: "Features",
+                        l2Regularization: l2,
+                        l1Regularization: l1));
+                var model = pipeline.Fit(trainView);
+                var metrics = _mlContext.Regression.Evaluate(model.Transform(testView), labelColumnName: "Label");
+                sw.Stop();
+
+                var score = double.IsFinite(metrics.RSquared) ? Math.Round(metrics.RSquared, 4) : 0.0;
+                trials.Add((
+                    new Dictionary<string, object> { ["l2Regularization"] = l2, ["l1Regularization"] = l1, ["modelType"] = modelType },
+                    score,
+                    Math.Round(sw.Elapsed.TotalMilliseconds, 1)));
+            }
+            if (trials.Count >= Math.Max(1, maxTrials)) break;
+        }
+
+        return trials;
     }
 
     public EnsemblePredictionResult GenerateEnsemblePredictions(List<ModelResult> models, Dictionary<string, object> features)

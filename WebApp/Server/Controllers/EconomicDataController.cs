@@ -7,6 +7,7 @@ using System;
 using System.Net.Http;
 using System.Text.Json;
 using QuantResearchAgent.Services;
+using Server.Services;
 
 namespace QuantResearchAgent.Controllers
 {
@@ -18,16 +19,57 @@ namespace QuantResearchAgent.Controllers
         private readonly IHttpClientFactory _httpClientFactory;
         private readonly IConfiguration _configuration;
         private readonly DeepSeekService _deepSeekService;
+        private readonly QuantGlobalMacroEngine _globalMacroEngine;
         private const string WORLD_BANK_BASE = "https://api.worldbank.org/v2";
         private const string OECD_BASE = "https://stats.oecd.org/sdmx-json";
         private const string IMF_BASE = "http://dataservices.imf.org/REST/SDMX_JSON.svc";
 
-        public EconomicDataController(ILogger<EconomicDataController> logger, IHttpClientFactory httpClientFactory, IConfiguration configuration, DeepSeekService deepSeekService)
+        public EconomicDataController(
+            ILogger<EconomicDataController> logger,
+            IHttpClientFactory httpClientFactory,
+            IConfiguration configuration,
+            DeepSeekService deepSeekService,
+            QuantGlobalMacroEngine globalMacroEngine)
         {
             _logger = logger;
             _httpClientFactory = httpClientFactory;
             _configuration = configuration;
             _deepSeekService = deepSeekService;
+            _globalMacroEngine = globalMacroEngine;
+        }
+
+        [HttpGet("global/country")]
+        public async Task<IActionResult> GetGlobalCountryScorecard([FromQuery] string country = "US", CancellationToken ct = default)
+        {
+            try
+            {
+                var result = await _globalMacroEngine.GetCountryScorecardAsync(country, ct);
+                return Ok(result);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error fetching global macro scorecard for {Country}", country);
+                return BadRequest(new { error = ex.Message });
+            }
+        }
+
+        [HttpGet("global/compare")]
+        public async Task<IActionResult> CompareGlobalCountries(
+            [FromQuery] string countries = "US,CN,EMU,JP,GB,IN",
+            [FromQuery] string indicator = "NY.GDP.MKTP.KD.ZG",
+            CancellationToken ct = default)
+        {
+            try
+            {
+                var list = countries.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                var result = await _globalMacroEngine.CompareCountriesAsync(list, indicator, ct);
+                return Ok(result);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error comparing global macro for {Countries}", countries);
+                return BadRequest(new { error = ex.Message });
+            }
         }
 
         #region FRED Endpoints

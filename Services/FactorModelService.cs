@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using QuantResearchAgent.Core;
 using QuantResearchAgent.Services;
+using MathNet.Numerics.Distributions;
 using MathNet.Numerics.LinearAlgebra;
 using MathNet.Numerics.Statistics;
 using System;
@@ -70,10 +71,11 @@ public class FactorModelService
                 MarketBeta = regressionResult.Coefficients.GetValueOrDefault("Market", 0),
                 SizeBeta = regressionResult.Coefficients.GetValueOrDefault("SMB", 0),
                 ValueBeta = regressionResult.Coefficients.GetValueOrDefault("HML", 0),
-                Alpha = regressionResult.Intercept,
+                Alpha = regressionResult.Intercept * 252.0,
                 R2 = regressionResult.RSquared,
                 AnalysisDate = DateTime.UtcNow
             };
+            model.FactorExposures = new Dictionary<string, double>(regressionResult.Coefficients);
 
             // Calculate factor returns
             model.FactorReturns = CalculateFactorReturns(alignedData, new[] { "Market", "SMB", "HML" });
@@ -130,10 +132,11 @@ public class FactorModelService
                 SizeBeta = regressionResult.Coefficients.GetValueOrDefault("SMB", 0),
                 ValueBeta = regressionResult.Coefficients.GetValueOrDefault("HML", 0),
                 MomentumBeta = regressionResult.Coefficients.GetValueOrDefault("MOM", 0),
-                Alpha = regressionResult.Intercept,
+                Alpha = regressionResult.Intercept * 252.0,
                 R2 = regressionResult.RSquared,
                 AnalysisDate = DateTime.UtcNow
             };
+            model.FactorExposures = new Dictionary<string, double>(regressionResult.Coefficients);
 
             // Calculate factor returns
             model.FactorReturns = CalculateFactorReturns(alignedData, new[] { "Market", "SMB", "HML", "MOM" });
@@ -192,10 +195,11 @@ public class FactorModelService
                 MomentumBeta = regressionResult.Coefficients.GetValueOrDefault("MOM", 0), // Note: MOM is not in 5-factor but keeping for inheritance
                 ProfitabilityBeta = regressionResult.Coefficients.GetValueOrDefault("RMW", 0),
                 InvestmentBeta = regressionResult.Coefficients.GetValueOrDefault("CMA", 0),
-                Alpha = regressionResult.Intercept,
+                Alpha = regressionResult.Intercept * 252.0,
                 R2 = regressionResult.RSquared,
                 AnalysisDate = DateTime.UtcNow
             };
+            model.FactorExposures = new Dictionary<string, double>(regressionResult.Coefficients);
 
             // Calculate factor returns
             model.FactorReturns = CalculateFactorReturns(alignedData, new[] { "Market", "SMB", "HML", "RMW", "CMA" });
@@ -359,92 +363,220 @@ public class FactorModelService
         }
     }
 
+    private const double DailyRiskFreeRate = 0.0425 / 252.0;
+
     private async Task<Dictionary<DateTime, double>> GetAssetReturnsAsync(string symbol, DateTime startDate, DateTime endDate)
     {
-        // Simplified - in practice would get historical price data and calculate returns
+        var daysSpan = Math.Max(60, (int)(endDate - startDate).TotalDays);
+        var limit = Math.Clamp((int)(daysSpan * 0.85) + 60, 260, 2600);
+        var bars = await _marketDataService.GetHistoricalDataAsync(symbol.Trim().ToUpperInvariant(), limit);
         var returns = new Dictionary<DateTime, double>();
-
-        // Mock data for demonstration - replace with actual data retrieval
-        var currentDate = startDate;
-        var random = new Random();
-        while (currentDate <= endDate)
+        if (bars == null || bars.Count < 2)
         {
-            returns[currentDate] = (random.NextDouble() - 0.5) * 0.04; // Random daily return ~ ±2%
-            currentDate = currentDate.AddDays(1);
+            return returns;
+        }
+
+        var ordered = bars
+            .Where(b => b.Price > 0 && b.Timestamp.Date >= startDate.Date.AddDays(-7) && b.Timestamp.Date <= endDate.Date.AddDays(1))
+            .GroupBy(b => b.Timestamp.Date)
+            .Select(g => g.OrderBy(x => x.Timestamp).Last())
+            .OrderBy(b => b.Timestamp)
+            .ToList();
+
+        for (int i = 1; i < ordered.Count; i++)
+        {
+            var prev = ordered[i - 1].Price;
+            var curr = ordered[i].Price;
+            if (prev > 0 && curr > 0)
+            {
+                var dt = ordered[i].Timestamp.Date;
+                if (dt >= startDate.Date && dt <= endDate.Date)
+                {
+                    returns[dt] = (curr - prev) / prev;
+                }
+            }
         }
 
         return returns;
     }
 
+    private async Task<Dictionary<string, Dictionary<DateTime, double>>> FetchMultipleReturnsAsync(
+        IEnumerable<string> symbols,
+        DateTime startDate,
+        DateTime endDate)
+    {
+        var distinct = symbols.Select(s => s.Trim().ToUpperInvariant()).Distinct().ToList();
+        var tasks = distinct.ToDictionary(s => s, s => GetAssetReturnsAsync(s, startDate, endDate));
+        await Task.WhenAll(tasks.Values);
+        return tasks.ToDictionary(kv => kv.Key, kv => kv.Value.Result);
+    }
+
+    /// <summary>
+    /// Real ETF factor-mimicking portfolios:
+    /// Market = SPY - Rf, SMB = IWM - SPY, HML = IWD - IWF.
+    /// </summary>
     private async Task<List<FactorData>> GetFamaFrenchFactorsAsync(DateTime startDate, DateTime endDate)
     {
-        // Simplified - in practice would load from Fama-French data library or API
-        var factors = new List<FactorData>();
-        var currentDate = startDate;
-        var random = new Random(42); // Fixed seed for reproducible results
+        var rets = await FetchMultipleReturnsAsync(new[] { "SPY", "IWM", "IWD", "IWF" }, startDate, endDate);
+        var spy = rets["SPY"];
+        var iwm = rets["IWM"];
+        var iwd = rets["IWD"];
+        var iwf = rets["IWF"];
 
-        while (currentDate <= endDate)
+        var dates = spy.Keys.OrderBy(d => d).ToList();
+        var factors = new List<FactorData>(dates.Count);
+        foreach (var dt in dates)
         {
+            if (!iwm.TryGetValue(dt, out var rIwm) || !iwd.TryGetValue(dt, out var rIwd) || !iwf.TryGetValue(dt, out var rIwf))
+                continue;
+            var rSpy = spy[dt];
             factors.Add(new FactorData
             {
-                Date = currentDate,
+                Date = dt,
                 FactorValues = new Dictionary<string, double>
                 {
-                    ["Market"] = (random.NextDouble() - 0.5) * 0.02,
-                    ["SMB"] = (random.NextDouble() - 0.5) * 0.015,
-                    ["HML"] = (random.NextDouble() - 0.5) * 0.015
+                    ["Market"] = rSpy - DailyRiskFreeRate,
+                    ["SMB"] = rIwm - rSpy,
+                    ["HML"] = rIwd - rIwf,
                 }
             });
-            currentDate = currentDate.AddDays(1);
         }
 
         return factors;
     }
 
+    /// <summary>
+    /// Real Carhart 4-Factor series (FF3 + MOM = MTUM - SPY).
+    /// </summary>
     private async Task<List<FactorData>> GetCarhartFactorsAsync(DateTime startDate, DateTime endDate)
     {
-        var factors = await GetFamaFrenchFactorsAsync(startDate, endDate);
+        var rets = await FetchMultipleReturnsAsync(new[] { "SPY", "IWM", "IWD", "IWF", "MTUM" }, startDate, endDate);
+        var spy = rets["SPY"];
+        var iwm = rets["IWM"];
+        var iwd = rets["IWD"];
+        var iwf = rets["IWF"];
+        var mtum = rets["MTUM"];
 
-        // Add momentum factor
-        var random = new Random(43);
-        foreach (var factor in factors)
+        var dates = spy.Keys.OrderBy(d => d).ToList();
+        var factors = new List<FactorData>(dates.Count);
+        foreach (var dt in dates)
         {
-            factor.FactorValues["MOM"] = (random.NextDouble() - 0.5) * 0.012;
+            if (!iwm.TryGetValue(dt, out var rIwm) || !iwd.TryGetValue(dt, out var rIwd) || !iwf.TryGetValue(dt, out var rIwf) || !mtum.TryGetValue(dt, out var rMtum))
+                continue;
+            var rSpy = spy[dt];
+            factors.Add(new FactorData
+            {
+                Date = dt,
+                FactorValues = new Dictionary<string, double>
+                {
+                    ["Market"] = rSpy - DailyRiskFreeRate,
+                    ["SMB"] = rIwm - rSpy,
+                    ["HML"] = rIwd - rIwf,
+                    ["MOM"] = rMtum - rSpy,
+                }
+            });
         }
 
         return factors;
     }
 
+    /// <summary>
+    /// Real Fama-French 5-Factor series (Market, SMB, HML, RMW = QUAL - SPY, CMA = USMV - QQQ, plus MOM).
+    /// </summary>
     private async Task<List<FactorData>> GetFamaFrench5FactorsAsync(DateTime startDate, DateTime endDate)
     {
-        var factors = await GetCarhartFactorsAsync(startDate, endDate);
+        var rets = await FetchMultipleReturnsAsync(new[] { "SPY", "IWM", "IWD", "IWF", "MTUM", "QUAL", "USMV", "QQQ" }, startDate, endDate);
+        var spy = rets["SPY"];
+        var iwm = rets["IWM"];
+        var iwd = rets["IWD"];
+        var iwf = rets["IWF"];
+        var mtum = rets["MTUM"];
+        var qual = rets["QUAL"];
+        var usmv = rets["USMV"];
+        var qqq = rets["QQQ"];
 
-        // Add profitability (RMW) and investment (CMA) factors
-        var random = new Random(44);
-        foreach (var factor in factors)
+        var dates = spy.Keys.OrderBy(d => d).ToList();
+        var factors = new List<FactorData>(dates.Count);
+        foreach (var dt in dates)
         {
-            factor.FactorValues["RMW"] = (random.NextDouble() - 0.5) * 0.010; // Robust Minus Weak
-            factor.FactorValues["CMA"] = (random.NextDouble() - 0.5) * 0.008; // Conservative Minus Aggressive
+            if (!iwm.TryGetValue(dt, out var rIwm) || !iwd.TryGetValue(dt, out var rIwd) || !iwf.TryGetValue(dt, out var rIwf) ||
+                !qual.TryGetValue(dt, out var rQual) || !usmv.TryGetValue(dt, out var rUsmv) || !qqq.TryGetValue(dt, out var rQqq))
+                continue;
+            var rSpy = spy[dt];
+            var rMtum = mtum.TryGetValue(dt, out var m) ? m : rSpy;
+            factors.Add(new FactorData
+            {
+                Date = dt,
+                FactorValues = new Dictionary<string, double>
+                {
+                    ["Market"] = rSpy - DailyRiskFreeRate,
+                    ["SMB"] = rIwm - rSpy,
+                    ["HML"] = rIwd - rIwf,
+                    ["MOM"] = rMtum - rSpy,
+                    ["RMW"] = rQual - rSpy,
+                    ["CMA"] = rUsmv - rQqq,
+                }
+            });
         }
 
         return factors;
     }
 
+    /// <summary>
+    /// Real custom factor series supporting canonical factor names or arbitrary ETF/ticker proxies.
+    /// </summary>
     private async Task<List<FactorData>> GetCustomFactorsAsync(List<string> factorNames, DateTime startDate, DateTime endDate)
     {
-        var factors = new List<FactorData>();
-        var currentDate = startDate;
-        var random = new Random(44);
-
-        while (currentDate <= endDate)
+        var neededTickers = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "SPY" };
+        foreach (var raw in factorNames)
         {
-            var factorData = new FactorData { Date = currentDate };
-            foreach (var factor in factorNames)
+            var f = raw.Trim();
+            switch (f.ToUpperInvariant())
             {
-                factorData.FactorValues[factor] = (random.NextDouble() - 0.5) * 0.02;
+                case "MARKET": case "MKT": neededTickers.Add("SPY"); break;
+                case "SMB": case "SIZE": neededTickers.Add("IWM"); break;
+                case "HML": case "VALUE": neededTickers.Add("IWD"); neededTickers.Add("IWF"); break;
+                case "MOM": case "MOMENTUM": neededTickers.Add("MTUM"); break;
+                case "RMW": case "QUALITY": case "PROFITABILITY": neededTickers.Add("QUAL"); break;
+                case "CMA": case "INVESTMENT": case "LOWVOL": neededTickers.Add("USMV"); neededTickers.Add("QQQ"); break;
+                case "RATES": case "DURATION": neededTickers.Add("TLT"); break;
+                case "GOLD": neededTickers.Add("GLD"); break;
+                case "OIL": neededTickers.Add("USO"); break;
+                case "USD": neededTickers.Add("UUP"); break;
+                default: neededTickers.Add(f.ToUpperInvariant()); break;
             }
-            factors.Add(factorData);
-            currentDate = currentDate.AddDays(1);
+        }
+
+        var rets = await FetchMultipleReturnsAsync(neededTickers, startDate, endDate);
+        var baseDates = rets["SPY"].Keys.OrderBy(d => d).ToList();
+        var factors = new List<FactorData>(baseDates.Count);
+
+        foreach (var dt in baseDates)
+        {
+            var values = new Dictionary<string, double>();
+            bool allPresent = true;
+            var rSpy = rets["SPY"][dt];
+            foreach (var raw in factorNames)
+            {
+                var f = raw.Trim();
+                double? val = f.ToUpperInvariant() switch
+                {
+                    "MARKET" or "MKT" => rSpy - DailyRiskFreeRate,
+                    "SMB" or "SIZE" => rets["IWM"].TryGetValue(dt, out var r) ? r - rSpy : null,
+                    "HML" or "VALUE" => rets["IWD"].TryGetValue(dt, out var r1) && rets["IWF"].TryGetValue(dt, out var r2) ? r1 - r2 : null,
+                    "MOM" or "MOMENTUM" => rets["MTUM"].TryGetValue(dt, out var r) ? r - rSpy : null,
+                    "RMW" or "QUALITY" or "PROFITABILITY" => rets["QUAL"].TryGetValue(dt, out var r) ? r - rSpy : null,
+                    "CMA" or "INVESTMENT" or "LOWVOL" => rets["USMV"].TryGetValue(dt, out var r1) && rets["QQQ"].TryGetValue(dt, out var r2) ? r1 - r2 : null,
+                    "RATES" or "DURATION" => rets["TLT"].TryGetValue(dt, out var r) ? r : null,
+                    "GOLD" => rets["GLD"].TryGetValue(dt, out var r) ? r : null,
+                    "OIL" => rets["USO"].TryGetValue(dt, out var r) ? r : null,
+                    "USD" => rets["UUP"].TryGetValue(dt, out var r) ? r : null,
+                    _ => rets.TryGetValue(f.ToUpperInvariant(), out var d) && d.TryGetValue(dt, out var r) ? r : null,
+                };
+                if (!val.HasValue) { allPresent = false; break; }
+                values[raw] = val.Value;
+            }
+            if (allPresent) factors.Add(new FactorData { Date = dt, FactorValues = values });
         }
 
         return factors;
@@ -458,14 +590,15 @@ public class FactorModelService
 
         foreach (var factorData in factors)
         {
-            if (assetReturns.ContainsKey(factorData.Date))
+            if (assetReturns.TryGetValue(factorData.Date, out var assetRet))
             {
                 var alignedFactor = new FactorData
                 {
                     Date = factorData.Date,
                     FactorValues = new Dictionary<string, double>(factorData.FactorValues)
                 };
-                alignedFactor.FactorValues["AssetReturn"] = assetReturns[factorData.Date];
+                // Excess return over daily risk-free rate for institutional factor regression
+                alignedFactor.FactorValues["AssetReturn"] = assetRet - DailyRiskFreeRate;
                 aligned.Add(alignedFactor);
             }
         }
@@ -475,66 +608,66 @@ public class FactorModelService
 
     private FactorRegressionResult RunFactorRegression(List<FactorData> data, string[] factorNames)
     {
-        if (!data.Any() || factorNames.Length == 0)
+        if (data.Count <= factorNames.Length + 2 || factorNames.Length == 0)
         {
-            throw new InvalidOperationException("Insufficient data for regression");
+            throw new InvalidOperationException($"Insufficient aligned trading days ({data.Count}) for {factorNames.Length}-factor OLS regression.");
         }
 
         var n = data.Count;
         var k = factorNames.Length;
 
-        // Prepare matrices
-        var y = Vector<double>.Build.Dense(n); // Asset returns
-        var X = Matrix<double>.Build.Dense(n, k + 1); // Factors + intercept
+        var y = Vector<double>.Build.Dense(n);
+        var X = Matrix<double>.Build.Dense(n, k + 1);
 
         for (int i = 0; i < n; i++)
         {
             y[i] = data[i].FactorValues.GetValueOrDefault("AssetReturn", 0);
-
-            // Intercept
-            X[i, 0] = 1;
-
-            // Factors
+            X[i, 0] = 1.0;
             for (int j = 0; j < k; j++)
             {
                 X[i, j + 1] = data[i].FactorValues.GetValueOrDefault(factorNames[j], 0);
             }
         }
 
-        // Run OLS regression
         var qr = X.QR();
         var beta = qr.R.Solve(qr.Q.Transpose() * y);
 
-        // Calculate R-squared
         var yPredicted = X * beta;
-        var ssRes = (y - yPredicted).PointwisePower(2).Sum();
+        var residVec = y - yPredicted;
+        var ssRes = residVec.PointwisePower(2).Sum();
         var ssTot = (y - y.Average()).PointwisePower(2).Sum();
-        var rSquared = 1 - (ssRes / ssTot);
+        var rSquared = ssTot > 1e-12 ? Math.Clamp(1.0 - (ssRes / ssTot), 0.0, 1.0) : 0.0;
+        var df = Math.Max(1, n - k - 1);
+        var sigma2 = ssRes / df;
 
-        // Calculate residuals
-        var residuals = (y - yPredicted).ToList();
+        // Exact OLS standard errors: sqrt(diag(sigma^2 * (X'X)^-1))
+        var xtx = X.TransposeThisAndMultiply(X);
+        var xtxInv = (xtx + Matrix<double>.Build.DenseIdentity(k + 1) * 1e-12).Inverse();
 
-        // Simplified statistics (in practice would calculate proper t-stats and p-values)
         var coefficients = new Dictionary<string, double>();
         var tStats = new Dictionary<string, double>();
         var pValues = new Dictionary<string, double>();
 
         for (int j = 0; j < k; j++)
         {
-            coefficients[factorNames[j]] = beta[j + 1];
-            tStats[factorNames[j]] = beta[j + 1] / 0.01; // Simplified
-            pValues[factorNames[j]] = 0.05; // Simplified
+            var coef = beta[j + 1];
+            var se = Math.Sqrt(Math.Max(1e-18, sigma2 * xtxInv[j + 1, j + 1]));
+            var tStat = coef / se;
+            var pVal = 2.0 * (1.0 - StudentT.CDF(0.0, 1.0, df, Math.Abs(tStat)));
+            coefficients[factorNames[j]] = Math.Round(coef, 4);
+            tStats[factorNames[j]] = Math.Round(tStat, 3);
+            pValues[factorNames[j]] = Math.Round(Math.Clamp(pVal, 0.0, 1.0), 4);
         }
 
         return new FactorRegressionResult
         {
             Coefficients = coefficients,
             Intercept = beta[0],
-            RSquared = rSquared,
-            AdjustedRSquared = 1 - ((1 - rSquared) * (n - 1) / (n - k - 1)),
+            RSquared = Math.Round(rSquared, 4),
+            AdjustedRSquared = Math.Round(1.0 - ((1.0 - rSquared) * (n - 1) / df), 4),
             TStatistics = tStats,
             PValues = pValues,
-            Residuals = residuals,
+            Residuals = residVec.ToList(),
             AnalysisDate = DateTime.UtcNow
         };
     }
@@ -546,7 +679,8 @@ public class FactorModelService
         foreach (var factor in factorNames)
         {
             var returns = data.Select(d => d.FactorValues.GetValueOrDefault(factor, 0)).ToList();
-            factorReturns[factor] = returns.Any() ? returns.Average() : 0;
+            // Annualized factor return
+            factorReturns[factor] = returns.Any() ? Math.Round(returns.Average() * 252.0, 4) : 0;
         }
 
         return factorReturns;

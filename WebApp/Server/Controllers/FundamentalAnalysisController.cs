@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using QuantResearchAgent.Services;
+using Server.Services;
 
 namespace Server;
 
@@ -8,14 +9,35 @@ namespace Server;
 public class FundamentalAnalysisController : ControllerBase
 {
     private readonly EnhancedFundamentalAnalysisService _fundamentalService;
+    private readonly QuantFundamentalEngine _dcfEngine;
     private readonly ILogger<FundamentalAnalysisController> _logger;
 
     public FundamentalAnalysisController(
         EnhancedFundamentalAnalysisService fundamentalService,
+        QuantFundamentalEngine dcfEngine,
         ILogger<FundamentalAnalysisController> logger)
     {
         _fundamentalService = fundamentalService;
+        _dcfEngine = dcfEngine;
         _logger = logger;
+    }
+
+    /// <summary>
+    /// Institutional 2-stage DCF, Reverse DCF, Sensitivity Matrix, Valuation Football Field & Accounting Forensics.
+    /// </summary>
+    [HttpPost("dcf-workbench")]
+    public async Task<IActionResult> RunDcfWorkbench([FromBody] DcfWorkbenchRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var result = await _dcfEngine.RunWorkbenchAsync(request, ct);
+            return Ok(result);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error running DCF workbench for {Symbol}", request.Symbol);
+            return BadRequest(new { error = ex.Message });
+        }
     }
 
     [HttpGet("test")]

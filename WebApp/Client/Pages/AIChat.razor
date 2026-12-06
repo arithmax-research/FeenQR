@@ -1,301 +1,130 @@
 @page "/ai-chat"
-@inject HttpClient Http
+@inject Client.Services.FeenChatService ChatService
+@implements IDisposable
 
-<PageTitle>FeenQR - AI Research Assistant</PageTitle>
+<PageTitle>FeenQR - FeenBot</PageTitle>
 
-<style>
-    .chat-container {
-        padding: 2rem;
-        min-height: 100vh;
-        display: flex;
-        flex-direction: column;
-    }
-
-    .chat-box {
-        flex: 1;
-        background: rgba(10, 15, 30, 0.7);
-        backdrop-filter: blur(30px);
-        border: 1px solid rgba(255, 255, 255, 0.06);
-        border-radius: 20px;
-        padding: 2rem;
-        margin-bottom: 1.5rem;
-        max-height: calc(100vh - 300px);
-        overflow-y: auto;
-        transform-style: preserve-3d;
-    }
-
-    .message {
-        margin-bottom: 1.5rem;
-        animation: fadeIn 0.4s ease;
-    }
-
-    .message.user {
-        text-align: right;
-    }
-
-    .message-bubble {
-        display: inline-block;
-        padding: 1rem 1.5rem;
-        border-radius: 16px;
-        max-width: 70%;
-        transform-style: preserve-3d;
-        transition: transform 0.3s ease;
-    }
-
-    .message-bubble:hover {
-        transform: translateZ(10px);
-    }
-
-    .message.user .message-bubble {
-        background: rgba(59, 130, 246, 0.2);
-        border: 1px solid rgba(59, 130, 246, 0.3);
-        color: #fff;
-    }
-
-    .message.assistant .message-bubble {
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid rgba(255, 255, 255, 0.1);
-        color: rgba(255, 255, 255, 0.9);
-    }
-
-    .input-container {
-        display: flex;
-        gap: 1rem;
-        align-items: center;
-    }
-
-    .chat-input {
-        flex: 1;
-        background: rgba(10, 15, 30, 0.7);
-        backdrop-filter: blur(30px);
-        border: 1px solid rgba(255, 255, 255, 0.1);
-        border-radius: 16px;
-        padding: 1rem 1.5rem;
-        color: #fff;
-        font-size: 1rem;
-        font-family: Georgia, serif;
-        outline: none;
-        transition: all 0.3s ease;
-    }
-
-    .chat-input:focus {
-        border-color: rgba(59, 130, 246, 0.4);
-        box-shadow: 0 0 20px rgba(59, 130, 246, 0.1);
-    }
-
-    .send-btn {
-        padding: 1rem 2rem;
-        border-radius: 16px;
-        background: rgba(59, 130, 246, 0.15);
-        border: 1px solid rgba(59, 130, 246, 0.3);
-        color: #fff;
-        font-weight: 600;
-        cursor: pointer;
-        transition: all 0.3s ease;
-        transform-style: preserve-3d;
-    }
-
-    .send-btn:hover {
-        background: rgba(59, 130, 246, 0.25);
-        transform: translateZ(10px);
-    }
-
-    .send-btn:disabled {
-        opacity: 0.5;
-        cursor: not-allowed;
-    }
-
-    .model-selector {
-        display: flex;
-        gap: 0.5rem;
-        margin-bottom: 1.5rem;
-    }
-
-    .model-btn {
-        padding: 0.5rem 1rem;
-        border-radius: 10px;
-        background: rgba(255, 255, 255, 0.02);
-        border: 1px solid rgba(255, 255, 255, 0.05);
-        color: rgba(255, 255, 255, 0.6);
-        cursor: pointer;
-        transition: all 0.3s ease;
-        font-size: 0.85rem;
-    }
-
-    .model-btn:hover, .model-btn.active {
-        background: rgba(59, 130, 246, 0.15);
-        border-color: rgba(59, 130, 246, 0.3);
-        color: #fff;
-    }
-
-    .chat-title {
-        font-size: 2rem;
-        font-weight: 700;
-        margin-bottom: 1.5rem;
-        color: #fff;
-    }
-
-    @@keyframes fadeIn {
-        from { opacity: 0; transform: translateY(20px); }
-        to { opacity: 1; transform: translateY(0); }
-    }
-</style>
-
-<div class="chat-container">
-    <div class="chat-title">AI Research Assistant</div>
-
-    <div class="model-selector">
-        <button class="model-btn @(selectedModel == "deepseek" ? "active" : "")" 
-                @onclick='() => selectedModel = "deepseek"'>
-            DeepSeek
-        </button>
-        <button class="model-btn @(selectedModel == "gpt-4" ? "active" : "")" 
-                @onclick='() => selectedModel = "gpt-4"'>
-            GPT-4
-        </button>
-        <button class="model-btn @(selectedModel == "claude" ? "active" : "")" 
-                @onclick='() => selectedModel = "claude"'>
-            Claude
-        </button>
+<MudContainer MaxWidth="MaxWidth.Large" Class="py-6 d-flex flex-column" Style="height: calc(100vh - 24px);">
+    <div class="d-flex align-center justify-space-between mb-4">
+        <div class="d-flex align-center gap-3">
+            <MudIcon Icon="@Icons.Material.Filled.SmartToy" Color="Color.Primary" Size="Size.Large" />
+            <div>
+                <MudText Typo="Typo.h5" Style="font-weight: 700;">FeenBot</MudText>
+                <MudText Typo="Typo.caption" Color="Color.Secondary">Quantitative Research & Market Assistant • @ChatService.StatusText</MudText>
+            </div>
+        </div>
+        <MudButton Variant="Variant.Outlined" Color="Color.Secondary" StartIcon="@Icons.Material.Filled.DeleteSweep" OnClick="@(() => ChatService.ClearHistory())" Size="Size.Small">
+            Clear Chat
+        </MudButton>
     </div>
 
-    <div class="chat-box">
-        @foreach (var msg in messages)
+    <MudPaper Elevation="2" Class="flex-grow-1 overflow-y-auto pa-4 mb-4 d-flex flex-column gap-3" Style="border-radius: 12px; border: 1px solid var(--mud-palette-lines-default);">
+        @foreach (var message in ChatService.Messages)
         {
-            <div class="message @msg.Role">
-                <div class="message-bubble">
-                    @if (msg.Role == "user")
+            <div class="d-flex @(message.IsUser ? "justify-end" : "justify-start")">
+                <MudPaper Elevation="0" Class="pa-3" Style="@GetMessageStyle(message)">
+                    @if (message.IsUser)
                     {
-                        @msg.Content
+                        <MudText Typo="Typo.body1">@message.Text</MudText>
+                    }
+                    else if (message.IsError)
+                    {
+                        <MudText Typo="Typo.body2" Color="Color.Error">@message.Text</MudText>
+                        @if (!string.IsNullOrEmpty(ChatService.LastFailedPrompt))
+                        {
+                            <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Refresh" OnClick="@RetryLast" Class="mt-1 pa-0">
+                                Retry
+                            </MudButton>
+                        }
                     }
                     else
                     {
-                        <AIOutputRenderer Content="@msg.Content" />
+                        <AIOutputRenderer Content="@message.Text" />
                     }
-                </div>
+                    <MudText Typo="Typo.caption" Style="opacity: 0.6; display: block; margin-top: 6px; font-size: 0.75rem;">
+                        @message.Timestamp.ToString("HH:mm")
+                    </MudText>
+                </MudPaper>
             </div>
         }
 
-        @if (isTyping)
+        @if (ChatService.IsLoading)
         {
-            <div class="message assistant">
-                <div class="message-bubble">
-                    <div class="loading-spinner" style="width: 20px; height: 20px; border-width: 2px;"></div>
-                </div>
+            <div class="d-flex justify-start">
+                <MudPaper Elevation="0" Class="pa-3 d-flex align-center gap-2" Style="background: var(--mud-palette-background); border-radius: 12px;">
+                    <MudProgressCircular Size="Size.Small" Indeterminate="true" Color="Color.Primary" />
+                    <MudText Typo="Typo.body2" Color="Color.Secondary">Thinking...</MudText>
+                </MudPaper>
             </div>
         }
-    </div>
+    </MudPaper>
 
-    <div class="input-container">
-        <input type="text" 
-               class="chat-input" 
-               placeholder="Ask about markets, strategies, risk analysis..."
-               @bind="userInput"
-               @onkeypress="HandleKeyPress"
-               disabled="@isTyping" />
-        <button class="send-btn" @onclick="SendMessage" disabled="@isTyping">
-            @(isTyping ? "Thinking..." : "Send")
-        </button>
+    <div class="d-flex align-center gap-2">
+        <MudTextField @bind-Value="userInput"
+                      Placeholder="Ask FeenBot about markets, tickers, risk, or strategies..."
+                      Variant="Variant.Outlined"
+                      Immediate="true"
+                      Disabled="@ChatService.IsLoading"
+                      OnKeyDown="HandleKeyDown"
+                      Class="flex-grow-1" />
+        <MudButton Variant="Variant.Filled"
+                   Color="Color.Primary"
+                   EndIcon="@Icons.Material.Filled.Send"
+                   Disabled="@(string.IsNullOrWhiteSpace(userInput) || ChatService.IsLoading)"
+                   OnClick="@SendMessage"
+                   Style="height: 54px;">
+            Send
+        </MudButton>
     </div>
-</div>
+</MudContainer>
 
 @code {
-    private string userInput = "";
-    private string selectedModel = "deepseek";
-    private bool isTyping = false;
-    private List<ChatMessage> messages = new();
-
-    public class ChatMessage
-    {
-        public string Role { get; set; } = ""; // "user" or "assistant"
-        public string Content { get; set; } = "";
-    }
+    private string userInput = string.Empty;
 
     protected override void OnInitialized()
     {
-        messages.Add(new ChatMessage
-        {
-            Role = "assistant",
-            Content = "Hello! I'm your AI quant research assistant. I can help with market analysis, trading strategies, risk metrics, and more. How can I assist you today?"
-        });
+        ChatService.OnChange += HandleStateChanged;
     }
+
+    private void HandleStateChanged() => InvokeAsync(StateHasChanged);
 
     private async Task SendMessage()
     {
-        if (string.IsNullOrWhiteSpace(userInput) || isTyping)
+        if (string.IsNullOrWhiteSpace(userInput) || ChatService.IsLoading)
             return;
 
-        var question = userInput;
-        userInput = "";
+        var text = userInput;
+        userInput = string.Empty;
+        await ChatService.SendMessageAsync(text);
+    }
 
-        messages.Add(new ChatMessage { Role = "user", Content = question });
-        StateHasChanged();
-
-        isTyping = true;
-        try
+    private async Task RetryLast()
+    {
+        if (!string.IsNullOrEmpty(ChatService.LastFailedPrompt))
         {
-            // Map model to correct endpoint
-            string endpoint = selectedModel switch
-            {
-                "gpt-4" => "api/chat/openai",
-                "claude" => "api/chat/openai",
-                _ => "api/chat/deepseek"
-            };
-            
-            var response = await Http.PostAsJsonAsync(endpoint, new 
-            { 
-                message = question
-            });
-            
-            if (response.IsSuccessStatusCode)
-            {
-                var result = await response.Content.ReadFromJsonAsync<ChatResponse>();
-                if (result != null)
-                {
-                    messages.Add(new ChatMessage
-                    {
-                        Role = "assistant",
-                        Content = result.Message
-                    });
-                    Console.WriteLine($"✓ AI response from {result.Model}");
-                }
-            }
-            else
-            {
-                messages.Add(new ChatMessage
-                {
-                    Role = "assistant",
-                    Content = $"Error: API returned {response.StatusCode}"
-                });
-            }
-        }
-        catch (Exception ex)
-        {
-            messages.Add(new ChatMessage
-            {
-                Role = "assistant",
-                Content = $"Error: {ex.Message}"
-            });
-            Console.Error.WriteLine($"Chat error: {ex}");
-        }
-        finally
-        {
-            isTyping = false;
-            StateHasChanged();
+            await ChatService.SendMessageAsync(ChatService.LastFailedPrompt);
         }
     }
 
-    public class ChatResponse
+    private async Task HandleKeyDown(KeyboardEventArgs e)
     {
-        public string Message { get; set; } = "";
-        public string Model { get; set; } = "";
-    }
-
-    private async Task HandleKeyPress(KeyboardEventArgs e)
-    {
-        if (e.Key == "Enter" && !string.IsNullOrWhiteSpace(userInput))
+        if (e.Key == "Enter" && !e.ShiftKey)
         {
             await SendMessage();
         }
+    }
+
+    private static string GetMessageStyle(Client.Services.FeenChatMessage message)
+    {
+        if (message.IsUser)
+        {
+            return "max-width: 75%; border-radius: 12px; background: var(--mud-palette-primary); color: var(--mud-palette-primary-text);";
+        }
+        return "max-width: 75%; border-radius: 12px; background: var(--mud-palette-background); border: 1px solid var(--mud-palette-lines-default);";
+    }
+
+    public void Dispose()
+    {
+        ChatService.OnChange -= HandleStateChanged;
     }
 }

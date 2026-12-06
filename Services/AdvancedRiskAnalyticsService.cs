@@ -404,24 +404,23 @@ namespace QuantResearchAgent.Services
             return returns;
         }
 
-        private List<double> GeneratePortfolioReturns(Dictionary<string, List<double>> returnsData, int scenarios)
+        private List<double> GeneratePortfolioReturns(Dictionary<string, List<double>> returnsData, int _)
         {
-            var portfolioReturns = new List<double>();
-            var random = new Random(42);
+            // Use the exact synchronized historical equal-weight portfolio return series
+            // (preserves true empirical cross-asset tail correlation with zero artificial noise).
             var symbols = returnsData.Keys.ToList();
+            int minLen = returnsData.Values.Min(v => v.Count);
+            var portfolioReturns = new List<double>(minLen);
 
-            for (int i = 0; i < scenarios; i++)
+            for (int i = 0; i < minLen; i++)
             {
-                // Randomly select a historical period for each asset
-                var scenarioReturn = 0.0;
+                double dayReturn = 0.0;
                 foreach (var symbol in symbols)
                 {
-                    var returns = returnsData[symbol];
-                    var randomIndex = random.Next(returns.Count);
-                    scenarioReturn += returns[randomIndex];
+                    var series = returnsData[symbol];
+                    dayReturn += series[series.Count - minLen + i];
                 }
-                scenarioReturn /= symbols.Count; // Equal weight
-                portfolioReturns.Add(scenarioReturn);
+                portfolioReturns.Add(dayReturn / symbols.Count);
             }
 
             return portfolioReturns;

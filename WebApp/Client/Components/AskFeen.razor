@@ -1,878 +1,168 @@
-@inject HttpClient Http
-@inject IJSRuntime JS
+@inject Client.Services.FeenChatService ChatService
+@implements IDisposable
 
-<div class="askfeen-container @(isExpanded ? "expanded" : "collapsed")">
+<div style="position: fixed; right: 20px; bottom: 20px; z-index: 1400;">
     @if (isExpanded)
     {
-        <div class="askfeen-chat">
-            <div class="askfeen-header">
-                <div class="askfeen-title">
-                    <div class="askfeen-avatar"></div>
+        <MudPaper Elevation="12" Class="d-flex flex-column" Style="width: min(400px, calc(100vw - 32px)); height: min(560px, calc(100vh - 80px)); border-radius: 16px; overflow: hidden; border: 1px solid var(--mud-palette-lines-default);">
+            <div class="d-flex align-center justify-space-between px-4 py-3" style="background: var(--mud-palette-primary); color: var(--mud-palette-primary-text);">
+                <div class="d-flex align-center gap-2">
+                    <MudIcon Icon="@Icons.Material.Filled.SmartToy" Size="Size.Medium" />
                     <div>
-                        <div class="askfeen-name">AskFeen</div>
-                        <div class="askfeen-status">@statusText</div>
+                        <MudText Typo="Typo.subtitle1" Style="font-weight: 600; line-height: 1.2;">FeenBot</MudText>
+                        <MudText Typo="Typo.caption" Style="opacity: 0.85;">@ChatService.StatusText</MudText>
                     </div>
                 </div>
-                <button class="askfeen-btn-minimize" @onclick="ToggleExpand">
-                    <span class="minimize-icon"></span>
-                </button>
+                <div class="d-flex align-center gap-1">
+                    <MudIconButton Icon="@Icons.Material.Filled.DeleteSweep" Color="Color.Inherit" Size="Size.Small" OnClick="@(() => ChatService.ClearHistory())" title="Clear chat" />
+                    <MudIconButton Icon="@Icons.Material.Filled.Close" Color="Color.Inherit" Size="Size.Small" OnClick="@ToggleExpand" title="Minimize" />
+                </div>
             </div>
 
-            <div class="askfeen-messages" @ref="messagesContainer">
-                @foreach (var message in messages)
+            <div class="flex-grow-1 overflow-y-auto pa-3 d-flex flex-column gap-3" style="background: var(--mud-palette-background);">
+                @foreach (var message in ChatService.Messages)
                 {
-                    <div class="askfeen-message @(message.IsUser ? "user" : "assistant")">
-                        @if (!message.IsUser)
-                        {
-                            <div class="message-avatar"></div>
-                        }
-                        <div class="message-content">
+                    <div class="d-flex @(message.IsUser ? "justify-end" : "justify-start")">
+                        <MudPaper Elevation="0" Class="pa-3" Style="@GetMessageStyle(message)">
                             @if (message.IsUser)
                             {
-                                <div class="message-text">@message.Text</div>
+                                <MudText Typo="Typo.body2">@message.Text</MudText>
+                            }
+                            else if (message.IsError)
+                            {
+                                <MudText Typo="Typo.body2" Color="Color.Error">@message.Text</MudText>
+                                @if (!string.IsNullOrEmpty(ChatService.LastFailedPrompt))
+                                {
+                                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Refresh" OnClick="@RetryLast" Class="mt-1 pa-0">
+                                        Retry
+                                    </MudButton>
+                                }
                             }
                             else
                             {
                                 <AIOutputRenderer Content="@message.Text" />
                             }
-                            <div class="message-time">@message.Timestamp.ToString("HH:mm")</div>
-                        </div>
+                            <MudText Typo="Typo.caption" Style="opacity: 0.6; display: block; margin-top: 4px; font-size: 0.7rem;">
+                                @message.Timestamp.ToString("HH:mm")
+                            </MudText>
+                        </MudPaper>
                     </div>
                 }
-                
-                @if (isLoading)
+
+                @if (ChatService.IsLoading)
                 {
-                    <div class="askfeen-message assistant">
-                        <div class="message-avatar"></div>
-                        <div class="message-content">
-                            <div class="message-text typing-indicator">
-                                <span></span><span></span><span></span>
-                            </div>
-                            <div class="typing-status">@statusText</div>
-                        </div>
+                    <div class="d-flex justify-start">
+                        <MudPaper Elevation="0" Class="pa-3 d-flex align-center gap-2" Style="background: var(--mud-palette-surface); border-radius: 12px;">
+                            <MudProgressCircular Size="Size.Small" Indeterminate="true" Color="Color.Primary" />
+                            <MudText Typo="Typo.body2" Color="Color.Secondary">Thinking...</MudText>
+                        </MudPaper>
                     </div>
                 }
             </div>
 
-            <div class="askfeen-suggestions">
-                @foreach (var suggestion in currentSuggestions)
+            <div class="px-3 py-2 d-flex flex-wrap gap-1" style="background: var(--mud-palette-surface); border-top: 1px solid var(--mud-palette-lines-default);">
+                @foreach (var suggestion in suggestions)
                 {
-                    <button class="suggestion-chip" @onclick="() => SendSuggestion(suggestion)">
+                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary" OnClick="@(() => SendSuggestion(suggestion))" Disabled="@ChatService.IsLoading">
                         @suggestion
-                    </button>
+                    </MudChip>
                 }
             </div>
 
-            <div class="askfeen-input">
-                <input 
-                    type="text" 
-                    placeholder="Ask me anything..."
-                    @bind="userInput"
-                    @bind:event="oninput"
-                    @onkeydown="HandleKeyDown"
-                    disabled="@isLoading"
-                />
-                <button class="askfeen-btn-send" @onclick="SendMessage" disabled="@(string.IsNullOrWhiteSpace(userInput) || isLoading)">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/>
-                    </svg>
-                </button>
+            <div class="pa-2 d-flex align-center gap-2" style="background: var(--mud-palette-surface); border-top: 1px solid var(--mud-palette-lines-default);">
+                <MudTextField @bind-Value="userInput"
+                              Placeholder="Ask FeenBot anything..."
+                              Variant="Variant.Outlined"
+                              Margin="Margin.Dense"
+                              Immediate="true"
+                              Disabled="@ChatService.IsLoading"
+                              OnKeyDown="HandleKeyDown"
+                              Class="flex-grow-1" />
+                <MudIconButton Icon="@Icons.Material.Filled.Send"
+                               Color="Color.Primary"
+                               Variant="Variant.Filled"
+                               Disabled="@(string.IsNullOrWhiteSpace(userInput) || ChatService.IsLoading)"
+                               OnClick="@SendMessage"
+                               aria-label="Send message" />
             </div>
-        </div>
+        </MudPaper>
     }
     else
     {
-        <button class="askfeen-button" @onclick="ToggleExpand">
-            <div class="askfeen-button-content">
-                <div class="askfeen-button-avatar"></div>
-                <span class="askfeen-button-text">Ask Feen</span>
-            </div>
-            @if (unreadCount > 0)
-            {
-                <div class="askfeen-badge">@unreadCount</div>
-            }
-        </button>
+        <MudFab Color="Color.Primary"
+                StartIcon="@Icons.Material.Filled.SmartToy"
+                Label="Ask Feen"
+                OnClick="@ToggleExpand"
+                Size="Size.Medium" />
     }
 </div>
 
 @code {
-    private ElementReference messagesContainer;
-    private bool isExpanded = false;
-    private bool isLoading = false;
-    private string userInput = "";
-    private string statusText = "Online";
-    private int unreadCount = 0;
-    private CancellationTokenSource? loadingStagesCts;
-    
-    private List<ChatMessage> messages = new List<ChatMessage>();
-    private List<string> currentSuggestions = new List<string>();
+    private bool isExpanded;
+    private string userInput = string.Empty;
 
-    private readonly List<string> defaultSuggestions = new List<string>
+    private readonly string[] suggestions =
     {
-        "Show portfolio",
-        "Latest market news",
-        "Technical analysis",
-        "Risk metrics"
-    };
-
-    private readonly List<string> navigationSuggestions = new List<string>
-    {
-        "Go to dashboard",
-        "View charts",
-        "Check alerts",
-        "Open optimizer"
-    };
-
-    private readonly List<string> loadingStages = new List<string>
-    {
-        "Understanding your request...",
-        "Checking available FeenQR services...",
-        "Fetching market data...",
-        "Checking sentiment and recent context...",
-        "Finishing analysis..."
+        "Market summary",
+        "Analyze AAPL",
+        "Portfolio risk tips"
     };
 
     protected override void OnInitialized()
     {
-        currentSuggestions = defaultSuggestions;
-        
-        // Welcome message
-        messages.Add(new ChatMessage
-        {
-            Text = "Hi, I'm AskFeen. I can help you navigate FeenQR, analyze markets, or answer questions about your portfolio. What would you like to know?",
-            IsUser = false,
-            Timestamp = DateTime.Now
-        });
+        ChatService.OnChange += HandleStateChanged;
     }
 
-    private void ToggleExpand()
+    private void HandleStateChanged() => InvokeAsync(StateHasChanged);
+
+    private void ToggleExpand() => isExpanded = !isExpanded;
+
+    private async Task SendMessage()
     {
-        isExpanded = !isExpanded;
-        
-        if (isExpanded)
-        {
-            unreadCount = 0;
-        }
-        
-        StateHasChanged();
-        
-        if (isExpanded)
-        {
-            _ = ScrollToBottom();
-        }
-    }
+        if (string.IsNullOrWhiteSpace(userInput) || ChatService.IsLoading)
+            return;
 
-    private async Task<string?> TryGetQuickQuote(string message, string lowerMessage)
-    {
-        if (!lowerMessage.Contains("today") && !lowerMessage.Contains("price") && !lowerMessage.Contains("doing"))
-        {
-            return null;
-        }
-
-        var symbol = lowerMessage.Contains("apple") ? "AAPL" : null;
-        if (symbol == null)
-        {
-            var tickerMatch = System.Text.RegularExpressions.Regex.Match(message, @"\b[A-Z]{1,5}\b");
-            symbol = tickerMatch.Success ? tickerMatch.Value : null;
-        }
-
-        if (string.IsNullOrWhiteSpace(symbol))
-        {
-            return null;
-        }
-
-        try
-        {
-            var response = await Http.GetAsync($"api/marketdata/quote/{symbol}");
-            if (!response.IsSuccessStatusCode)
-            {
-                return null;
-            }
-
-            var quote = await response.Content.ReadFromJsonAsync<MarketQuoteResponse>();
-            if (quote == null)
-            {
-                return null;
-            }
-
-            var direction = quote.Change >= 0 ? "up" : "down";
-            return $"**{quote.Symbol} latest quote**\n\n" +
-                   $"Price: **${quote.Price:F2}**\n" +
-                     $"Latest session: **{direction} {Math.Abs(quote.Change):F2}%**\n" +
-                   $"Range: ${quote.Low:F2} - ${quote.High:F2}\n" +
-                   $"Volume: {quote.Volume:N0}\n\n" +
-                   $"Data timestamp: {quote.Timestamp:yyyy-MM-dd HH:mm} UTC. " +
-                   "For news, sentiment, or technical analysis, ask me to analyze this symbol.";
-        }
-        catch (Exception ex)
-        {
-            await JS.InvokeVoidAsync("console.error", $"AskFeen quick quote failed: {ex}");
-            return null;
-        }
-    }
-    private async Task HandleKeyDown(KeyboardEventArgs e)
-    {
-        if (e.Key == "Enter" && !string.IsNullOrWhiteSpace(userInput) && !isLoading)
-        {
-            await SendMessage();
-        }
+        var text = userInput;
+        userInput = string.Empty;
+        await ChatService.SendMessageAsync(text);
     }
 
     private async Task SendSuggestion(string suggestion)
     {
-        userInput = suggestion;
-        await SendMessage();
+        await ChatService.SendMessageAsync(suggestion);
     }
 
-    private async Task SendMessage()
+    private async Task RetryLast()
     {
-        if (string.IsNullOrWhiteSpace(userInput) || isLoading)
-            return;
-
-        var message = userInput.Trim();
-        userInput = "";
-        
-        // Add user message
-        messages.Add(new ChatMessage
+        if (!string.IsNullOrEmpty(ChatService.LastFailedPrompt))
         {
-            Text = message,
-            IsUser = true,
-            Timestamp = DateTime.Now
-        });
-        
-        StateHasChanged();
-        await ScrollToBottom();
-        
-        isLoading = true;
-        statusText = loadingStages[0];
-        StartLoadingStages();
-        StateHasChanged();
-
-        try
-        {
-            // Check for navigation commands
-            var response = await ProcessUserMessage(message);
-            
-            messages.Add(new ChatMessage
-            {
-                Text = response,
-                IsUser = false,
-                Timestamp = DateTime.Now
-            });
-
-            // Update suggestions based on context
-            UpdateSuggestions(message);
-        }
-        catch (Exception)
-        {
-            messages.Add(new ChatMessage
-            {
-                Text = "I apologize, but I encountered an error. Please try again.",
-                IsUser = false,
-                Timestamp = DateTime.Now
-            });
-        }
-        finally
-        {
-            loadingStagesCts?.Cancel();
-            isLoading = false;
-            statusText = "Online";
-            StateHasChanged();
-            await ScrollToBottom();
+            await ChatService.SendMessageAsync(ChatService.LastFailedPrompt);
         }
     }
 
-    private void StartLoadingStages()
+    private async Task HandleKeyDown(KeyboardEventArgs e)
     {
-        loadingStagesCts?.Cancel();
-        loadingStagesCts = new CancellationTokenSource();
-        _ = CycleLoadingStagesAsync(loadingStagesCts.Token);
-    }
-
-    private async Task CycleLoadingStagesAsync(CancellationToken cancellationToken)
-    {
-        var stageIndex = 0;
-
-        try
+        if (e.Key == "Enter" && !e.ShiftKey)
         {
-            while (!cancellationToken.IsCancellationRequested)
-            {
-                statusText = loadingStages[stageIndex % loadingStages.Count];
-                await InvokeAsync(StateHasChanged);
-                await Task.Delay(1200, cancellationToken);
-                stageIndex++;
-            }
+            await SendMessage();
         }
-        catch (OperationCanceledException)
+        else if (e.Key == "Escape")
         {
+            isExpanded = false;
         }
     }
 
-    private async Task<string> ProcessUserMessage(string message)
+    private static string GetMessageStyle(Client.Services.FeenChatMessage message)
     {
-        var lowerMessage = message.ToLower();
-
-        var quickQuote = await TryGetQuickQuote(message, lowerMessage);
-        if (quickQuote != null)
+        if (message.IsUser)
         {
-            return quickQuote;
+            return "max-width: 85%; border-radius: 12px; background: var(--mud-palette-primary); color: var(--mud-palette-primary-text);";
         }
-
-        // Navigation commands
-        if (lowerMessage.Contains("dashboard") || lowerMessage.Contains("go to dashboard"))
-        {
-            await JS.InvokeVoidAsync("eval", "window.location.href = '/dashboard';");
-            return "Taking you to the dashboard now.";
-        }
-        
-        if (lowerMessage.Contains("portfolio"))
-        {
-            if (lowerMessage.Contains("show") || lowerMessage.Contains("view") || lowerMessage.Contains("open"))
-            {
-                await JS.InvokeVoidAsync("eval", "window.location.href = '/dashboard';");
-                return "Opening your portfolio on the dashboard.";
-            }
-            return "Your portfolio contains real-time positions, performance metrics, and risk analytics. Would you like me to navigate you there?";
-        }
-
-        if (lowerMessage.Contains("chart") || lowerMessage.Contains("technical"))
-        {
-            await JS.InvokeVoidAsync("eval", "window.location.href = '/technical-analysis';");
-            return "Opening technical analysis charts.";
-        }
-
-        if (lowerMessage.Contains("news"))
-        {
-            await JS.InvokeVoidAsync("eval", "window.location.href = '/dashboard';");
-            return "Here are the latest market news updates on your dashboard.";
-        }
-
-        if (lowerMessage.Contains("alert"))
-        {
-            await JS.InvokeVoidAsync("eval", "window.location.href = '/alerts';");
-            return "Opening your alerts and triggers.";
-        }
-
-        if (lowerMessage.Contains("risk"))
-        {
-            await JS.InvokeVoidAsync("eval", "window.location.href = '/risk-analysis';");
-            return "Navigating to risk analysis tools.";
-        }
-
-        if (lowerMessage.Contains("optimizer") || lowerMessage.Contains("optimi"))
-        {
-            await JS.InvokeVoidAsync("eval", "window.location.href = '/optimizer';");
-            return "Opening the portfolio optimizer.";
-        }
-
-        if (lowerMessage.Contains("backtest"))
-        {
-            await JS.InvokeVoidAsync("eval", "window.location.href = '/portfolio';");
-            return "Taking you to Portfolio Backtesting.";
-        }
-
-        // Help commands
-        if (lowerMessage.Contains("help") || lowerMessage.Contains("what can you do"))
-        {
-            return "I can help you:\n- Navigate to different sections (dashboard, charts, alerts, etc.)\n- Explain features and tools\n- Provide market insights\n- Answer questions about your portfolio\n- Guide you through technical and fundamental analysis\n\nJust ask me anything!";
-        }
-
-        // Call the API for AI-powered responses
-        try
-        {
-            var request = new
-            {
-                Message = message,
-                ModelProvider = "deepseek",
-                ConversationHistory = messages
-                    .Select(chatMessage => new
-                    {
-                        Role = chatMessage.IsUser ? "user" : "assistant",
-                        Content = chatMessage.Text,
-                        Timestamp = chatMessage.Timestamp
-                    })
-                    .ToList()
-            };
-            var response = await Http.PostAsJsonAsync("api/research/feen-chat", request);
-
-            if (response.IsSuccessStatusCode)
-            {
-                var result = await response.Content.ReadFromJsonAsync<ChatResponse>();
-                return !string.IsNullOrWhiteSpace(result?.Message)
-                    ? result.Message
-                    : "The AI service returned an empty response. Please try again.";
-            }
-
-            var errorBody = await response.Content.ReadAsStringAsync();
-            await JS.InvokeVoidAsync("console.error", $"AskFeen API returned {(int)response.StatusCode}: {errorBody}");
-            return $"I couldn't reach the AI service ({(int)response.StatusCode}). Please try again in a moment.";
-        }
-        catch (Exception ex)
-        {
-            await JS.InvokeVoidAsync("console.error", $"AskFeen request failed: {ex}");
-            return "I couldn't reach the AI service. Please check that the server is running and try again.";
-        }
+        return "max-width: 85%; border-radius: 12px; background: var(--mud-palette-surface); border: 1px solid var(--mud-palette-lines-default);";
     }
 
-    private void UpdateSuggestions(string lastMessage)
+    public void Dispose()
     {
-        var lowerMessage = lastMessage.ToLower();
-
-        if (lowerMessage.Contains("portfolio") || lowerMessage.Contains("position"))
-        {
-            currentSuggestions = new List<string>
-            {
-                "Show risk metrics",
-                "Performance analysis",
-                "Optimize portfolio",
-                "View allocations"
-            };
-        }
-        else if (lowerMessage.Contains("market") || lowerMessage.Contains("stock"))
-        {
-            currentSuggestions = new List<string>
-            {
-                "Technical analysis",
-                "Latest news",
-                "Market sentiment",
-                "Price alerts"
-            };
-        }
-        else if (lowerMessage.Contains("risk"))
-        {
-            currentSuggestions = new List<string>
-            {
-                "Calculate VaR",
-                "Stress test",
-                "Correlation matrix",
-                "Risk attribution"
-            };
-        }
-        else
-        {
-            currentSuggestions = navigationSuggestions;
-        }
-    }
-
-    private async Task ScrollToBottom()
-    {
-        try
-        {
-            await Task.Delay(100);
-            await JS.InvokeVoidAsync("scrollToBottom", messagesContainer);
-        }
-        catch { }
-    }
-
-    private class ChatMessage
-    {
-        public string Text { get; set; } = "";
-        public bool IsUser { get; set; }
-        public DateTime Timestamp { get; set; }
-    }
-
-    private class ChatResponse
-    {
-        public string Message { get; set; } = "";
-        public DateTime Timestamp { get; set; }
-    }
-
-    private class MarketQuoteResponse
-    {
-        public string Symbol { get; set; } = "";
-        public double Price { get; set; }
-        public double Change { get; set; }
-        public long Volume { get; set; }
-        public double High { get; set; }
-        public double Low { get; set; }
-        public DateTime Timestamp { get; set; }
+        ChatService.OnChange -= HandleStateChanged;
     }
 }
-
-<style>
-    .askfeen-container {
-        position: fixed;
-        bottom: 24px;
-        right: 24px;
-        z-index: 1000;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    }
-
-    .askfeen-button {
-        background: linear-gradient(135deg, #1976d2 0%, #1565c0 100%);
-        border: none;
-        border-radius: 28px;
-        padding: 12px 24px;
-        cursor: pointer;
-        box-shadow: 0 4px 12px rgba(25, 118, 210, 0.4);
-        transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-        position: relative;
-    }
-
-    .askfeen-button:hover {
-        transform: translateY(-2px);
-        box-shadow: 0 6px 16px rgba(25, 118, 210, 0.5);
-    }
-
-    .askfeen-button-content {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        color: white;
-        font-weight: 600;
-    }
-
-    .askfeen-button-avatar {
-        width: 24px;
-        height: 24px;
-        border-radius: 50%;
-        background: linear-gradient(135deg, #ffffff 0%, #e3f2fd 100%);
-        border: 2px solid rgba(255, 255, 255, 0.3);
-    }
-
-    .askfeen-button-text {
-        font-size: 15px;
-        letter-spacing: 0.2px;
-    }
-
-    .askfeen-badge {
-        position: absolute;
-        top: -6px;
-        right: -6px;
-        background: #dc004e;
-        color: white;
-        border-radius: 12px;
-        padding: 2px 6px;
-        font-size: 11px;
-        font-weight: 700;
-        min-width: 20px;
-        text-align: center;
-    }
-
-    .askfeen-chat {
-        width: 380px;
-        height: 600px;
-        background: #1e1e1e;
-        border-radius: 16px;
-        box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
-        display: flex;
-        flex-direction: column;
-        overflow: hidden;
-        animation: slideUp 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-    }
-
-    @@keyframes slideUp {
-        from {
-            opacity: 0;
-            transform: translateY(20px);
-        }
-        to {
-            opacity: 1;
-            transform: translateY(0);
-        }
-    }
-
-    .askfeen-header {
-        background: linear-gradient(135deg, #1976d2 0%, #1565c0 100%);
-        padding: 16px 20px;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-    }
-
-    .askfeen-title {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        color: white;
-    }
-
-    .askfeen-avatar {
-        width: 36px;
-        height: 36px;
-        border-radius: 50%;
-        background: linear-gradient(135deg, #ffffff 0%, #e3f2fd 100%);
-        border: 2px solid rgba(255, 255, 255, 0.3);
-    }
-
-    .askfeen-name {
-        font-weight: 700;
-        font-size: 16px;
-        letter-spacing: 0.3px;
-    }
-
-    .askfeen-status {
-        font-size: 12px;
-        opacity: 0.9;
-        display: flex;
-        align-items: center;
-        gap: 6px;
-    }
-
-    .askfeen-status::before {
-        content: '';
-        width: 6px;
-        height: 6px;
-        border-radius: 50%;
-        background: #4caf50;
-        display: inline-block;
-        animation: pulse 2s infinite;
-    }
-
-    @@keyframes pulse {
-        0%, 100% { opacity: 1; }
-        50% { opacity: 0.5; }
-    }
-
-    .askfeen-btn-minimize {
-        background: rgba(255, 255, 255, 0.15);
-        border: none;
-        width: 32px;
-        height: 32px;
-        border-radius: 8px;
-        cursor: pointer;
-        transition: all 0.2s;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-    }
-
-    .askfeen-btn-minimize:hover {
-        background: rgba(255, 255, 255, 0.25);
-    }
-
-    .minimize-icon {
-        width: 16px;
-        height: 2px;
-        background: white;
-        border-radius: 1px;
-    }
-
-    .askfeen-messages {
-        flex: 1;
-        overflow-y: auto;
-        padding: 20px;
-        display: flex;
-        flex-direction: column;
-        gap: 16px;
-        background: #121212;
-    }
-
-    .askfeen-messages::-webkit-scrollbar {
-        width: 6px;
-    }
-
-    .askfeen-messages::-webkit-scrollbar-track {
-        background: transparent;
-    }
-
-    .askfeen-messages::-webkit-scrollbar-thumb {
-        background: rgba(255, 255, 255, 0.2);
-        border-radius: 3px;
-    }
-
-    .askfeen-message {
-        display: flex;
-        gap: 10px;
-        animation: fadeIn 0.3s ease;
-    }
-
-    @@keyframes fadeIn {
-        from {
-            opacity: 0;
-            transform: translateY(10px);
-        }
-        to {
-            opacity: 1;
-            transform: translateY(0);
-        }
-    }
-
-    .askfeen-message.user {
-        justify-content: flex-end;
-    }
-
-    .askfeen-message.user .message-content {
-        background: linear-gradient(135deg, #1976d2 0%, #1565c0 100%);
-        color: white;
-        border-radius: 18px 18px 4px 18px;
-    }
-
-    .message-avatar {
-        width: 32px;
-        height: 32px;
-        border-radius: 50%;
-        background: linear-gradient(135deg, #1976d2 0%, #1565c0 100%);
-        border: 2px solid rgba(25, 118, 210, 0.3);
-        flex-shrink: 0;
-    }
-
-    .message-content {
-        background: #2a2a2a;
-        padding: 12px 16px;
-        border-radius: 18px 18px 18px 4px;
-        max-width: 70%;
-    }
-
-    .message-text {
-        color: #ffffff;
-        font-size: 14px;
-        line-height: 1.5;
-        white-space: pre-wrap;
-        word-wrap: break-word;
-    }
-
-    .message-time {
-        font-size: 11px;
-        color: rgba(255, 255, 255, 0.5);
-        margin-top: 6px;
-    }
-
-    .typing-indicator {
-        display: flex;
-        gap: 4px;
-        padding: 8px 0;
-    }
-
-    .typing-indicator span {
-        width: 8px;
-        height: 8px;
-        border-radius: 50%;
-        background: rgba(255, 255, 255, 0.6);
-        animation: bounce 1.4s infinite ease-in-out;
-    }
-
-    .typing-indicator span:nth-child(1) {
-        animation-delay: -0.32s;
-    }
-
-    .typing-indicator span:nth-child(2) {
-        animation-delay: -0.16s;
-    }
-
-    .typing-status {
-        color: rgba(255, 255, 255, 0.65);
-        font-size: 12px;
-        line-height: 1.4;
-    }
-
-    @@keyframes bounce {
-        0%, 80%, 100% {
-            transform: scale(0.8);
-            opacity: 0.5;
-        }
-        40% {
-            transform: scale(1);
-            opacity: 1;
-        }
-    }
-
-    .askfeen-suggestions {
-        display: flex;
-        gap: 8px;
-        padding: 12px 20px;
-        overflow-x: auto;
-        background: #1a1a1a;
-        border-top: 1px solid rgba(255, 255, 255, 0.1);
-    }
-
-    .askfeen-suggestions::-webkit-scrollbar {
-        height: 4px;
-    }
-
-    .askfeen-suggestions::-webkit-scrollbar-thumb {
-        background: rgba(255, 255, 255, 0.2);
-        border-radius: 2px;
-    }
-
-    .suggestion-chip {
-        background: rgba(25, 118, 210, 0.15);
-        border: 1px solid rgba(25, 118, 210, 0.3);
-        color: #1976d2;
-        padding: 8px 14px;
-        border-radius: 16px;
-        font-size: 13px;
-        cursor: pointer;
-        white-space: nowrap;
-        transition: all 0.2s;
-        font-weight: 500;
-    }
-
-    .suggestion-chip:hover {
-        background: rgba(25, 118, 210, 0.25);
-        border-color: rgba(25, 118, 210, 0.5);
-        transform: translateY(-1px);
-    }
-
-    .askfeen-input {
-        display: flex;
-        gap: 12px;
-        padding: 16px 20px;
-        background: #1e1e1e;
-        border-top: 1px solid rgba(255, 255, 255, 0.1);
-    }
-
-    .askfeen-input input {
-        flex: 1;
-        background: #2a2a2a;
-        border: 1px solid rgba(255, 255, 255, 0.1);
-        border-radius: 24px;
-        padding: 12px 18px;
-        color: white;
-        font-size: 14px;
-        outline: none;
-        transition: all 0.2s;
-    }
-
-    .askfeen-input input:focus {
-        border-color: #1976d2;
-        background: #323232;
-    }
-
-    .askfeen-input input::placeholder {
-        color: rgba(255, 255, 255, 0.4);
-    }
-
-    .askfeen-input input:disabled {
-        opacity: 0.5;
-        cursor: not-allowed;
-    }
-
-    .askfeen-btn-send {
-        background: linear-gradient(135deg, #1976d2 0%, #1565c0 100%);
-        border: none;
-        width: 44px;
-        height: 44px;
-        border-radius: 50%;
-        cursor: pointer;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: white;
-        transition: all 0.2s;
-        flex-shrink: 0;
-    }
-
-    .askfeen-btn-send:hover:not(:disabled) {
-        transform: scale(1.05);
-        box-shadow: 0 4px 12px rgba(25, 118, 210, 0.4);
-    }
-
-    .askfeen-btn-send:disabled {
-        opacity: 0.5;
-        cursor: not-allowed;
-    }
-
-    @@media (max-width: 768px) {
-        .askfeen-chat {
-            width: calc(100vw - 32px);
-            height: calc(100vh - 100px);
-        }
-
-        .askfeen-container {
-            bottom: 16px;
-            right: 16px;
-        }
-    }
-</style>

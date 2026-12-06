@@ -1,98 +1,61 @@
 @inherits LayoutComponentBase
 @inject IJSRuntime JS
+@inject NavigationManager Navigation
 
-<MudThemeProvider Theme="@customTheme" />
+<MudThemeProvider Theme="@customTheme" @bind-IsDarkMode="@isDarkTheme" />
 <MudDialogProvider />
 <MudSnackbarProvider />
 
-<MudLayout Style="@GetLayoutStyle()">
-    <MudDrawer @bind-Open="@drawerOpen" Elevation="2" Style="@GetDrawerStyle()">
-        <MudDrawerHeader Style="@GetDrawerHeaderStyle()">
-            <div style="display: flex; align-items: center; justify-content: space-between; width: 100%;">
-                <MudText Typo="Typo.h5" Style="@GetHeaderTextStyle()">FeenQR</MudText>
-                <div style="display:flex; gap:0.5rem; align-items:center;">
-                    <MudIconButton Icon="@GetThemeIcon()" Color="Color.Inherit" OnClick="@ToggleTheme" Size="Size.Small" Style="@GetThemeIconStyle()" />
-                    <MudIconButton Icon="@(drawerOpen ? Icons.Material.Filled.ChevronLeft : Icons.Material.Filled.Menu)" Color="Color.Inherit" OnClick="@ToggleDrawer" Size="Size.Small" Style="@GetThemeIconStyle()" aria-label="Toggle sidebar" />
-                </div>
+<MudLayout>
+    <MudAppBar Elevation="0" Dense="true" Style="@GetAppBarStyle()">
+        <div class="d-flex align-center gap-4" style="width: 100%; overflow-x: auto; scrollbar-width: none;">
+            <a href="/" class="d-flex align-center gap-2 text-decoration-none" style="flex-shrink: 0;">
+                <img src="images/feenqr-logo.png" alt="FeenQR" style="height: 28px; width: auto; border-radius: 4px;" />
+                <MudText Typo="Typo.h6" Style="@GetBrandStyle()">FeenQR</MudText>
+            </a>
+
+            <div class="d-flex align-center gap-1" style="flex-shrink: 0;">
+                <MudButton Href="/" Variant="@GetTabVariant("/")" Color="@GetTabColor("/")" Size="Size.Small" Class="feen-nav-tab">Home</MudButton>
+                <MudButton Href="/dashboard" Variant="@GetTabVariant("/dashboard")" Color="@GetTabColor("/dashboard")" Size="Size.Small" Class="feen-nav-tab">Dashboard</MudButton>
+                <MudButton Href="/market-pulse" Variant="@GetTabVariant("/market-pulse")" Color="@GetTabColor("/market-pulse")" Size="Size.Small" Class="feen-nav-tab">Market Pulse</MudButton>
+                <MudButton Href="/portfolio" Variant="@GetTabVariant("/portfolio")" Color="@GetTabColor("/portfolio")" Size="Size.Small" Class="feen-nav-tab">Portfolio</MudButton>
+                <MudButton Href="/research" Variant="@GetTabVariant("/research")" Color="@GetTabColor("/research")" Size="Size.Small" Class="feen-nav-tab">Research</MudButton>
+                <MudButton Href="/charts" Variant="@GetTabVariant("/charts")" Color="@GetTabColor("/charts")" Size="Size.Small" Class="feen-nav-tab">Charts</MudButton>
+                <MudButton Href="/news" Variant="@GetTabVariant("/news")" Color="@GetTabColor("/news")" Size="Size.Small" Class="feen-nav-tab">News</MudButton>
+
+                <MudMenu Label="Analytics" EndIcon="@Icons.Material.Filled.KeyboardArrowDown" Size="Size.Small" Variant="Variant.Text" Color="Color.Inherit" Dense="true" AnchorOrigin="Origin.BottomLeft" TransformOrigin="Origin.TopLeft">
+                    <MudMenuItem Href="/technical-analysis" Icon="@Icons.Material.Filled.Timeline">Technical Analysis</MudMenuItem>
+                    <MudMenuItem Href="/fundamental-analysis" Icon="@Icons.Material.Filled.Assessment">Fundamental Analysis</MudMenuItem>
+                    <MudMenuItem Href="/statistical-analysis" Icon="@Icons.Material.Filled.QueryStats">Statistical Analysis</MudMenuItem>
+                    <MudMenuItem Href="/risk-analysis" Icon="@Icons.Material.Filled.Security">Risk Analysis</MudMenuItem>
+                    <MudMenuItem Href="/sentiment" Icon="@Icons.Material.Filled.SentimentSatisfied">Sentiment Analysis</MudMenuItem>
+                    <MudMenuItem Href="/data" Icon="@Icons.Material.Filled.Storage">Data</MudMenuItem>
+                </MudMenu>
+
+                <MudButton Href="/ai-chat" Variant="@GetTabVariant("/ai-chat")" Color="@GetTabColor("/ai-chat")" Size="Size.Small" StartIcon="@Icons.Material.Filled.SmartToy" Class="feen-nav-tab">FeenBot</MudButton>
             </div>
-        </MudDrawerHeader>
-        
-        <MudNavMenu Style="@GetNavMenuStyle()">
-            <MudNavLink Href="/" Icon="@Icons.Material.Filled.Home" IconColor="Color.Default">Home</MudNavLink>
-            <MudNavLink Href="/dashboard" Icon="@Icons.Material.Filled.Dashboard" IconColor="Color.Default">Dashboard</MudNavLink>
-            <MudNavLink Href="/market-pulse" Icon="@Icons.Material.Filled.Newspaper" IconColor="Color.Default">Market Pulse</MudNavLink>
-            <MudNavLink Href="/portfolio" Icon="@Icons.Material.Filled.AccountBalance" IconColor="Color.Default">Portfolio Backtesting</MudNavLink>
-            <MudNavLink Href="/research" Icon="@Icons.Material.Filled.MenuBook" IconColor="Color.Default">Research</MudNavLink>
-            <MudNavLink Href="/execution" Icon="@Icons.Material.Filled.Bolt" IconColor="Color.Default">Execution</MudNavLink>
-            <MudNavLink Href="/order-management" Icon="@Icons.Material.Filled.Assignment" IconColor="Color.Default">Order Management</MudNavLink>
-            
-            <MudDivider Style="margin: 0.75rem 0;" />
-            
-            <MudText Typo="Typo.caption" Style="padding: 1rem 1rem 0.5rem; color: #9ca3af; text-transform: uppercase; letter-spacing: 1px; font-weight: 600;">Analytics</MudText>
-            <MudNavLink Href="/technical-analysis" Icon="@Icons.Material.Filled.Timeline" IconColor="Color.Default">Technical Analysis</MudNavLink>
-            <MudNavLink Href="/fundamental-analysis" Icon="@Icons.Material.Filled.Assessment" IconColor="Color.Default">Fundamental Analysis</MudNavLink>
-            <MudNavLink Href="/statistical-analysis" Icon="@Icons.Material.Filled.QueryStats" IconColor="Color.Default">Statistical Analysis</MudNavLink>
-            <MudNavLink Href="/risk-analysis" Icon="@Icons.Material.Filled.Security" IconColor="Color.Default">Risk Analysis</MudNavLink>
-            <MudNavLink Href="/sentiment" Icon="@Icons.Material.Filled.SentimentSatisfied" IconColor="Color.Default">Sentiment Analysis</MudNavLink>
-            <MudNavLink Href="/data" Icon="@Icons.Material.Filled.Storage" IconColor="Color.Default">Data</MudNavLink>
-            <MudNavLink Href="/satellite" Icon="@Icons.Material.Filled.Satellite" IconColor="Color.Default">Satellite Analytics</MudNavLink>
-            <MudNavLink Href="/performance" Icon="@Icons.Material.Filled.TrendingUp" IconColor="Color.Default">Performance Analytics</MudNavLink>
-            <MudNavLink Href="/attribution" Icon="@Icons.Material.Filled.PieChart" IconColor="Color.Default">Attribution Analysis</MudNavLink>
-            
-            <MudDivider Style="margin: 0.75rem 0;" />
-            
-            <MudText Typo="Typo.caption" Style="padding: 1rem 1rem 0.5rem; color: #9ca3af; text-transform: uppercase; letter-spacing: 1px; font-weight: 600;">Machine Learning</MudText>
-            <MudNavLink Href="/ml-models" Icon="@Icons.Material.Filled.ModelTraining" IconColor="Color.Default">ML Models</MudNavLink>
-            <MudNavLink Href="/factor-research" Icon="@Icons.Material.Filled.Science" IconColor="Color.Default">Factor Research</MudNavLink>
-            <MudNavLink Href="/forecasting" Icon="@Icons.Material.Filled.Insights" IconColor="Color.Default">Forecasting</MudNavLink>
-            <MudNavLink Href="/anomaly-detection" Icon="@Icons.Material.Filled.BugReport" IconColor="Color.Default">Anomaly Detection</MudNavLink>
-            
-            <MudDivider Style="margin: 0.75rem 0;" />
-            
-            <MudText Typo="Typo.caption" Style="padding: 1rem 1rem 0.5rem; color: #9ca3af; text-transform: uppercase; letter-spacing: 1px; font-weight: 600;">Tools</MudText>
-            <MudNavLink Href="/optimizer" Icon="@Icons.Material.Filled.Tune" IconColor="Color.Default">Portfolio Optimizer</MudNavLink>
-            <MudNavLink Href="/correlation-matrix" Icon="@Icons.Material.Filled.GridView" IconColor="Color.Default">Correlation Matrix</MudNavLink>
-            <MudNavLink Href="/monte-carlo" Icon="@Icons.Material.Filled.Casino" IconColor="Color.Default">Monte Carlo Sim</MudNavLink>
-            <MudNavLink Href="/alerts" Icon="@Icons.Material.Filled.NotificationsActive" IconColor="Color.Default">Alerts & Triggers</MudNavLink>
-            <MudNavLink Href="/reports" Icon="@Icons.Material.Filled.Description" IconColor="Color.Default">Reports</MudNavLink>
-            <MudNavLink Href="/compliance" Icon="@Icons.Material.Filled.Verified" IconColor="Color.Default">Compliance</MudNavLink>
-            
-            <div Style="padding: 2rem 1rem; margin-top: 2rem; border-top: 1px solid rgba(255, 255, 255, 0.1);">
-                <MudText Typo="Typo.caption" Align="Align.Center" Style="color: #666666;">
-                    FeenQR v2.0.0<br/>
-                    <span style="font-size: 0.75rem;">© 2025 Arithmax Research</span>
-                </MudText>
-            </div>
-        </MudNavMenu>
-    </MudDrawer>
+
+            <MudSpacer />
+
+            <MudIconButton Icon="@GetThemeIcon()" Color="Color.Inherit" OnClick="@ToggleTheme" Size="Size.Small" title="Toggle theme" />
+        </div>
+    </MudAppBar>
 
     <MudMainContent Style="@GetMainContentStyle()">
         @Body
     </MudMainContent>
 </MudLayout>
 
-@if (!drawerOpen)
-{
-    <MudIconButton Icon="@Icons.Material.Filled.Menu" Color="Color.Primary" OnClick="@ToggleDrawer" Style="position:fixed; left:12px; top:12px; z-index:2000;" aria-label="Open sidebar" />
-}
-
 <AskFeen />
 
 @code {
-    private bool drawerOpen = true;
     private bool isDarkTheme = true;
-    
-    private void ToggleDrawer()
-    {
-        drawerOpen = !drawerOpen;
-    }
 
     private async void ToggleTheme()
     {
         isDarkTheme = !isDarkTheme;
         StateHasChanged();
-        
-        // Notify TradingView chart to update theme
+
         try
         {
             await JS.InvokeVoidAsync("eval", $"window.currentTheme = '{(isDarkTheme ? "dark" : "light")}';");
@@ -102,37 +65,62 @@
 
     private string GetThemeIcon() => isDarkTheme ? Icons.Material.Filled.LightMode : Icons.Material.Filled.DarkMode;
 
-    private string GetThemeIconStyle() => $"color: {(isDarkTheme ? "#ffffff" : "#000000")}";
+    private string GetAppBarStyle() =>
+        $"background: {(isDarkTheme ? "#1f232c" : "#f6f8fa")}; color: {(isDarkTheme ? "#f2f2f2" : "#24292f")}; border-bottom: 1px solid {(isDarkTheme ? "rgba(242, 242, 242, 0.14)" : "#d0d7de")}; padding: 0 16px;";
 
-    private string GetDrawerStyle() => $"width: 280px; background: {(isDarkTheme ? "#000000" : "#ffffff")}; color: {(isDarkTheme ? "#ffffff" : "#000000")}";
+    private string GetBrandStyle() =>
+        $"font-weight: 700; font-family: 'Google Sans', Arial, sans-serif; color: {(isDarkTheme ? "#ffffff" : "#0b1220")};";
 
-    private string GetDrawerHeaderStyle() => $"padding: 1.5rem; background: {(isDarkTheme ? "#000000" : "#ffffff")}; border-bottom: 1px solid {(isDarkTheme ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.1)")}";
+    private string GetMainContentStyle() =>
+        $"padding-top: 48px; background: {(isDarkTheme ? "#272a34" : "#ffffff")}; min-height: 100vh;";
 
-    private string GetHeaderTextStyle() => $"font-weight: 700; font-family: 'Google Sans', Arial, sans-serif; color: {(isDarkTheme ? "#ffffff" : "#000000")}";
+    private bool IsActive(string href)
+    {
+        var relative = "/" + Navigation.ToBaseRelativePath(Navigation.Uri).TrimEnd('/');
+        if (href == "/") return relative == "/";
+        return relative.StartsWith(href, StringComparison.OrdinalIgnoreCase);
+    }
 
-    private string GetNavMenuStyle() => $"padding: 0.5rem; background: {(isDarkTheme ? "#000000" : "#ffffff")}; color: {(isDarkTheme ? "#ffffff" : "#000000")}";
+    private Variant GetTabVariant(string href) => IsActive(href) ? Variant.Filled : Variant.Text;
 
-    private string GetLayoutStyle() => $"--sidebar-offset: {(drawerOpen ? "280px" : "0px")};";
+    private Color GetTabColor(string href) => IsActive(href) ? Color.Primary : Color.Inherit;
 
-    private string GetMainContentStyle() => $"padding: 0; background: {(isDarkTheme ? "#000000" : "#ffffff")}; min-height: 100vh;";
-    
     private MudTheme customTheme = new MudTheme
     {
+        PaletteDark = new PaletteDark
+        {
+            Primary = "#3b82f6",
+            Secondary = "#6366f1",
+            Success = "#00cc66",
+            Warning = "#ffaa00",
+            Error = "#ff4444",
+            Info = "#38bdf8",
+            Dark = "#1f232c",
+            Background = "#272a34",
+            Surface = "#1f232c",
+            AppbarBackground = "#1f232c",
+            TextPrimary = "#f2f2f2",
+            TextSecondary = "#9ca3af",
+            LinesDefault = "rgba(242, 242, 242, 0.14)"
+        },
         PaletteLight = new PaletteLight
         {
-            Primary = "#888888",
-            Secondary = "#888888",
-            Success = "#10b981",
-            Warning = "#f59e0b",
-            Error = "#ef4444",
-            Info = "#888888",
-            Dark = "#000000",
-            Background = "#000000",
-            Surface = "#000000",
-            AppbarBackground = "#000000",
-            DrawerBackground = "#000000",
-            TextPrimary = "#f9fafb",
-            TextSecondary = "#9ca3af"
+            Primary = "#0969da",
+            Secondary = "#4f46e5",
+            Success = "#1a7f37",
+            Warning = "#9a6700",
+            Error = "#cf222e",
+            Info = "#0969da",
+            Background = "#ffffff",
+            Surface = "#f6f8fa",
+            AppbarBackground = "#f6f8fa",
+            TextPrimary = "#24292f",
+            TextSecondary = "#57606a",
+            LinesDefault = "#d0d7de"
+        },
+        LayoutProperties = new LayoutProperties
+        {
+            DefaultBorderRadius = "6px"
         }
     };
 }

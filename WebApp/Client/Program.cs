@@ -14,6 +14,7 @@ builder.Services.AddScoped(sp => new HttpClient
     Timeout = TimeSpan.FromMinutes(10) // Match server timeout for long-running operations
 });
 builder.Services.AddMudServices();
+builder.Services.AddScoped<Client.Services.FeenChatService>();
 
 // Configure JSON serialization options globally for the client
 builder.Services.Configure<JsonSerializerOptions>(options =>

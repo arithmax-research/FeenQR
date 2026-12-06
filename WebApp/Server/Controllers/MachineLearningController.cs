@@ -211,41 +211,26 @@ public class MachineLearningController : ControllerBase
         try
         {
             var featureData = await _mlService.PerformFeatureEngineeringAsync(request.Symbol, request.Days);
-            var selectedFeatures = _mlService.SelectFeatures(featureData, request.TopK);
-            
-            // Simulate hyperparameter optimization
-            var trials = new List<OptimizationTrial>();
-            var bestScore = 0.0;
-            var bestParams = new Dictionary<string, object>();
+            var rawTrials = _mlService.RunHyperparameterGridSearch(featureData, request.ModelType, Math.Clamp(request.MaxTrials, 1, 18));
 
-            for (int i = 0; i < request.MaxTrials; i++)
+            var trials = rawTrials.Select((t, idx) => new OptimizationTrial
             {
-                var parameters = GenerateRandomParameters(request.ModelType);
-                var score = await SimulateModelTraining(selectedFeatures, parameters);
-                
-                trials.Add(new OptimizationTrial
-                {
-                    TrialNumber = i + 1,
-                    Parameters = parameters,
-                    Score = score,
-                    Duration = Random.Shared.NextDouble() * 10
-                });
+                TrialNumber = idx + 1,
+                Parameters = t.Params,
+                Score = t.Score,
+                Duration = t.DurationMs / 1000.0
+            }).ToList();
 
-                if (score > bestScore)
-                {
-                    bestScore = score;
-                    bestParams = parameters;
-                }
-            }
+            var best = trials.OrderByDescending(t => t.Score).First();
 
             var result = new HyperparameterOptimizationResult
             {
                 Symbol = request.Symbol,
                 ModelType = request.ModelType,
-                BestParameters = bestParams,
-                BestScore = bestScore,
+                BestParameters = best.Parameters,
+                BestScore = best.Score,
                 Trials = trials,
-                OptimizationMethod = "Random Search"
+                OptimizationMethod = "Chronological Grid Search (ML.NET SDCA)"
             };
 
             return Ok(result);
@@ -255,69 +240,38 @@ public class MachineLearningController : ControllerBase
             return BadRequest($"Hyperparameter optimization failed: {ex.Message}");
         }
     }
-
-    private Dictionary<string, object> GenerateRandomParameters(string modelType)
-    {
-        var random = Random.Shared;
-        return modelType.ToLower() switch
-        {
-            "linear" => new Dictionary<string, object>
-            {
-                ["alpha"] = random.NextDouble() * 0.1,
-                ["fit_intercept"] = random.Next(2) == 1
-            },
-            "randomforest" => new Dictionary<string, object>
-            {
-                ["n_estimators"] = random.Next(50, 200),
-                ["max_depth"] = random.Next(3, 20),
-                ["min_samples_split"] = random.Next(2, 10)
-            },
-            _ => new Dictionary<string, object>
-            {
-                ["learning_rate"] = random.NextDouble() * 0.1 + 0.01,
-                ["regularization"] = random.NextDouble() * 0.01
-            }
-        };
-    }
-
-    private async Task<double> SimulateModelTraining(FeatureSelectionResult features, Dictionary<string, object> parameters)
-    {
-        // Simulate model training with random performance
-        await Task.Delay(10); // Simulate training time
-        return Random.Shared.NextDouble() * 0.8 + 0.1; // Random R2 between 0.1 and 0.9
-    }
 }
 
 // Request models
 public class FeatureEngineerRequest
 {
-    public string Symbol { get; set; } = "BTCUSDT";
+    public string Symbol { get; set; } = "NVDA";
     public int Days { get; set; } = 252;
 }
 
 public class FeatureImportanceRequest
 {
-    public string Symbol { get; set; } = "BTCUSDT";
+    public string Symbol { get; set; } = "NVDA";
     public int Days { get; set; } = 252;
 }
 
 public class FeatureSelectionRequest
 {
-    public string Symbol { get; set; } = "BTCUSDT";
+    public string Symbol { get; set; } = "NVDA";
     public int Days { get; set; } = 252;
     public int TopK { get; set; } = 10;
 }
 
 public class ModelValidationRequest
 {
-    public string Symbol { get; set; } = "BTCUSDT";
+    public string Symbol { get; set; } = "NVDA";
     public int Days { get; set; } = 252;
     public int TopK { get; set; } = 10;
 }
 
 public class CrossValidationRequest
 {
-    public string Symbol { get; set; } = "BTCUSDT";
+    public string Symbol { get; set; } = "NVDA";
     public int Days { get; set; } = 252;
     public int TopK { get; set; } = 10;
     public int Folds { get; set; } = 5;
@@ -331,13 +285,13 @@ public class ModelMetricsRequest
 
 public class AutoMLRequest
 {
-    public string Symbol { get; set; } = "BTCUSDT";
+    public string Symbol { get; set; } = "NVDA";
     public int Days { get; set; } = 252;
 }
 
 public class ModelSelectionRequest
 {
-    public string Symbol { get; set; } = "BTCUSDT";
+    public string Symbol { get; set; } = "NVDA";
     public int Days { get; set; } = 252;
     public int TopK { get; set; } = 10;
 }
@@ -350,11 +304,11 @@ public class EnsemblePredictionRequest
 
 public class HyperparameterOptRequest
 {
-    public string Symbol { get; set; } = "BTCUSDT";
+    public string Symbol { get; set; } = "NVDA";
     public int Days { get; set; } = 252;
     public int TopK { get; set; } = 10;
-    public string ModelType { get; set; } = "linear";
-    public int MaxTrials { get; set; } = 20;
+    public string ModelType { get; set; } = "sdca";
+    public int MaxTrials { get; set; } = 9;
 }
 
 // Response models

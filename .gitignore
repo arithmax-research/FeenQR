@@ -59,3 +59,14 @@ docker-compose.yml
 
 # YouTube cookies (session data — never commit)
 Scripts/youtube_cookies.txt
+
+# Local reference repos & sample captures (never commit)
+worldmonitor-main/
+live-gloom-sample/
+
+# Node / Bun frontend dependencies & build caches (compiled bundle lives in WebApp/Server/gloom-dist/)
+**/node_modules/
+gloomberb-main-final-learn-from/
+gloomberb-main-final-learn-from/
+open-source-ackowledgement/
+Archive/
