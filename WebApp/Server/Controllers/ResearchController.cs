@@ -45,8 +45,11 @@ namespace Server.Controllers
         {
             try
             {
+                var promptText = string.IsNullOrWhiteSpace(request.Message)
+                    ? request.Query ?? string.Empty
+                    : request.Message;
                 var response = await _feenRAGenticService.ChatAsync(
-                    request.Message, 
+                    promptText,
                     request.ModelProvider ?? "openai",
                     request.ConversationHistory
                 );
@@ -1096,6 +1099,7 @@ Answer:";
     public class FeenChatRequest
     {
         public string Message { get; set; } = string.Empty;
+        public string? Query { get; set; }
         public string? ModelProvider { get; set; } = "openai"; // "openai" or "deepseek"
         public List<QuantResearchAgent.Services.FeenRAGenticService.ConversationMessage>? ConversationHistory { get; set; }
     }

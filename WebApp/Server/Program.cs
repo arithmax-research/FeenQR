@@ -1,5 +1,14 @@
 using QuantResearchAgent.Services;
+using QuantResearchAgent.Services.Agents;
+using QuantResearchAgent.Services.DataPlatform;
+using QuantResearchAgent.Services.News;
+using QuantResearchAgent.Services.Portfolio;
+using QuantResearchAgent.Services.Python;
+using QuantResearchAgent.Services.Quant;
 using QuantResearchAgent.Services.ResearchAgents;
+using QuantResearchAgent.Services.Security;
+using QuantResearchAgent.Services.Storage;
+using QuantResearchAgent.Services.Trading;
 using QuantResearchAgent.Plugins;
 using Feen.Services;
 using Microsoft.SemanticKernel;
@@ -68,6 +77,7 @@ builder.Services.AddControllers()
         options.JsonSerializerOptions.DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull;
     });
 builder.Services.AddRazorPages();
+builder.Services.AddSignalR();
 builder.Services.AddOpenApi();
 
 // Add CORS for Blazor WebAssembly
@@ -192,6 +202,26 @@ builder.Services.AddHttpClient().ConfigureHttpClientDefaults(http =>
     // Increase timeout for long-running operations like video analysis
     http.ConfigureHttpClient(client => client.Timeout = TimeSpan.FromMinutes(10));
 });
+builder.Services.AddSingleton<SqliteCacheStore>();
+builder.Services.AddSingleton<SecureCredentialVault>();
+builder.Services.AddSingleton<MarketDataHub>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<MarketDataHub>());
+builder.Services.AddSingleton<ConnectorCatalogService>();
+builder.Services.AddSingleton<DataMappingEngine>();
+builder.Services.AddSingleton<PythonExecutionPool>();
+builder.Services.AddSingleton<PersistentPythonWorker>();
+builder.Services.AddSingleton<PortfolioLedgerEngine>();
+builder.Services.AddSingleton<TreasuryYieldCurveService>();
+builder.Services.AddSingleton<ActionCenterService>();
+builder.Services.AddSingleton<PortfolioReplicationService>();
+builder.Services.AddSingleton<NewsIntelligencePipeline>();
+builder.Services.AddSingleton<ToolResultStore>();
+builder.Services.AddSingleton<AgentJobRegistry>();
+builder.Services.AddSingleton<AgentMcpBridge>();
+builder.Services.AddSingleton<TaskStateStore>();
+builder.Services.AddSingleton<AgenticMemoryStore>();
+builder.Services.AddSingleton<StepReflector>();
+builder.Services.AddSingleton<AgenticTaskRunner>();
 builder.Services.AddSingleton<LeanDataService>();
 builder.Services.AddSingleton<LeanStrategyPipelineService>();
 builder.Services.AddSingleton<StrategyTextParser>();
@@ -311,6 +341,7 @@ builder.Services.AddSingleton<LLMRouterService>();
 builder.Services.AddSingleton<ILLMService>(sp => sp.GetRequiredService<LLMRouterService>());
 builder.Services.AddSingleton<Server.Services.QuantMorningBriefEngine>();
 builder.Services.AddSingleton<Server.Services.QuantHiringIntelEngine>();
+builder.Services.AddSingleton<Server.Services.QuantSurfaceEngine>();
 builder.Services.AddSingleton<AcademicResearchPaperAgent>();
 
 // Register Fundamental Analysis services (after dependencies)
@@ -462,7 +493,75 @@ using (var scope = app.Services.CreateScope())
     var vectorStore = scope.ServiceProvider.GetRequiredService<VectorStoreService>();
     await vectorStore.InitializeAsync();
 
+    // Recover any interrupted agentic tasks from prior process runs (Running -> Paused)
+    scope.ServiceProvider.GetRequiredService<TaskStateStore>().RecoverInterrupted();
 
+    // Wire built-in FeenQR engine handlers into the unified ConnectorCatalogService
+    var catalog = scope.ServiceProvider.GetRequiredService<ConnectorCatalogService>();
+    var backtestEngine = scope.ServiceProvider.GetRequiredService<Server.Services.QuantBacktestEngine>();
+    var intelEngine = scope.ServiceProvider.GetRequiredService<Server.Services.QuantGlobalIntelEngine>();
+    var supplyEngine = scope.ServiceProvider.GetRequiredService<Server.Services.QuantSupplyChainGovEngine>();
+    var optionsEngine = scope.ServiceProvider.GetRequiredService<Server.Services.QuantOptionsEngine>();
+
+    catalog.AttachHandler("yahoo", async (cmd, args, ct) =>
+    {
+        if (!args.TryGetValue("symbol", out var sym) || string.IsNullOrWhiteSpace(sym))
+            return TabularResult.Fail(new SourceError(SourceErrorKind.BadArgs, "symbol is required"));
+        var range = args.TryGetValue("range", out var r) && !string.IsNullOrWhiteSpace(r) ? r : "1y";
+        var bars = await backtestEngine.FetchDailyBarsAsync(sym, range, ct);
+        var rows = bars.Select(b => new List<object?> { b.Date.ToString("yyyy-MM-dd"), b.Open, b.High, b.Low, b.Close, b.Volume }).ToList();
+        var table = new TabularTable("ohlcv", [
+            new("date", ColumnType.Date), new("open", ColumnType.Number), new("high", ColumnType.Number),
+            new("low", ColumnType.Number), new("close", ColumnType.Number), new("volume", ColumnType.Integer)
+        ], rows, DateTimeOffset.UtcNow);
+        return TabularResult.Ok([table]);
+    });
+
+    catalog.AttachHandler("global_intel", async (cmd, args, ct) =>
+    {
+        if (string.Equals(cmd, "wire", StringComparison.OrdinalIgnoreCase))
+        {
+            int limit = args.TryGetValue("limit", out var l) && int.TryParse(l, out int n) ? n : 50;
+            var wire = await intelEngine.GetIntelWireAsync(null, null, limit, ct);
+            var rows = wire.Items.Select(i => new List<object?> { i.PublishedUtc, i.Source, i.Category, i.Title, i.Priority, i.Url }).ToList();
+            return TabularResult.Ok([new TabularTable("intel_wire", [
+                new("published_utc", ColumnType.DateTime), new("source", ColumnType.String), new("category", ColumnType.String),
+                new("title", ColumnType.String), new("priority", ColumnType.String), new("url", ColumnType.String)
+            ], rows, DateTimeOffset.UtcNow)]);
+        }
+        var cii = await intelEngine.GetCountryRiskAsync(ct);
+        var ciiRows = cii.Countries.Select(c => new List<object?> { c.CountryCode, c.CountryName, c.Region, c.CompositeScore, c.Tier, c.OfacEntityCount }).ToList();
+        return TabularResult.Ok([new TabularTable("cii", [
+            new("country_code", ColumnType.String), new("country_name", ColumnType.String), new("region", ColumnType.String),
+            new("composite_score", ColumnType.Number), new("tier", ColumnType.String), new("ofac_entities", ColumnType.Integer)
+        ], ciiRows, DateTimeOffset.UtcNow)]);
+    });
+
+    catalog.AttachHandler("supply_chain", async (_, _, ct) =>
+    {
+        var board = await supplyEngine.GetMaritimeChokepointsAsync(ct);
+        var rows = board.Chokepoints.Select(c => new List<object?> { c.Name, c.Status, c.OilFlowMbd, c.AnomalyPct, c.Transits7dAvg, c.AffectedTickers }).ToList();
+        return TabularResult.Ok([new TabularTable("chokepoints", [
+            new("name", ColumnType.String), new("status", ColumnType.String), new("oil_flow_mbd", ColumnType.Number),
+            new("anomaly_pct", ColumnType.Number), new("transits_7d_avg", ColumnType.Number), new("affected_tickers", ColumnType.String)
+        ], rows, DateTimeOffset.UtcNow)]);
+    });
+
+    catalog.AttachHandler("options_chain", async (_, args, ct) =>
+    {
+        if (!args.TryGetValue("symbol", out var sym) || string.IsNullOrWhiteSpace(sym))
+            return TabularResult.Fail(new SourceError(SourceErrorKind.BadArgs, "symbol is required"));
+        var res = await optionsEngine.AnalyzeChainAsync(sym, null, ct);
+        var rows = new List<List<object?>>
+        {
+            new() { res.Symbol, res.SpotPrice, res.TotalNetGexMillions, res.ZeroGammaLevel, res.MaxPainStrike, res.PutCallVolumeRatio, res.Skew25DeltaPct }
+        };
+        return TabularResult.Ok([new TabularTable("options_summary", [
+            new("symbol", ColumnType.String), new("spot", ColumnType.Number), new("net_gex_millions", ColumnType.Number),
+            new("zero_gamma", ColumnType.Number), new("max_pain", ColumnType.Number),
+            new("pc_ratio", ColumnType.Number), new("skew_25d_pct", ColumnType.Number)
+        ], rows, DateTimeOffset.UtcNow)]);
+    });
 }
 
 // Configure the HTTP request pipeline
@@ -476,14 +575,18 @@ else
     app.UseHsts();
 }
 
-// Serve FeenQR Gloom terminal bundle from gloom-dist (with pre-compressed .br/.gz + immutable caching)
+// Terminal SPA is served from gloom-dist at /
 var gloomDistPath = Path.Combine(app.Environment.ContentRootPath, "gloom-dist");
+
+var terminalContentTypes = new FileExtensionContentTypeProvider();
+terminalContentTypes.Mappings[".webmanifest"] = "application/manifest+json";
+terminalContentTypes.Mappings[".woff2"] = "font/woff2";
+terminalContentTypes.Mappings[".woff"] = "font/woff";
+
+// Serve FeenQR Gloom terminal bundle from gloom-dist (with pre-compressed .br/.gz + immutable caching)
 if (Directory.Exists(gloomDistPath))
 {
-    var gloomContentTypes = new FileExtensionContentTypeProvider();
-    gloomContentTypes.Mappings[".webmanifest"] = "application/manifest+json";
-    gloomContentTypes.Mappings[".woff2"] = "font/woff2";
-    gloomContentTypes.Mappings[".woff"] = "font/woff";
+    var gloomContentTypes = terminalContentTypes;
 
     // Serve pre-compressed .br or .gz variants directly (zero runtime CPU overhead on Hetzner)
     app.Use(async (context, next) =>
@@ -590,9 +693,20 @@ app.UseRouting();
 
 // API routes must come BEFORE the fallback
 app.MapControllers();
+app.MapHub<Server.Hubs.DataHubSignalR>("/hubs/datahub");
 
 // Never return HTML for unknown /api/* routes (prevents "Unexpected token '<'" in frontend)
 app.Map("/api/{**slug}", () => Results.NotFound(new { error = "API endpoint not found" }));
+
+// v2 escape hatch (/v2)
+if (Directory.Exists(gloomDistPath))
+{
+    app.MapGet("/v2", async context =>
+    {
+        context.Response.ContentType = "text/html; charset=utf-8";
+        await context.Response.SendFileAsync(Path.Combine(gloomDistPath, "index.html"));
+    });
+}
 
 // Serve FeenQR Blazor Research Studio pages (Video Synthesis, RAG Paper Chat, Stock Pitch, Quant Analysis, etc.)
 var blazorRoutes = new[]
@@ -605,6 +719,10 @@ var blazorRoutes = new[]
     "/statistical-analysis",
     "/sentiment",
     "/portfolio",
+    "/backtest-workbench",
+    "/surface-analytics",
+    "/derivatives",
+    "/report-builder",
     "/market-pulse",
     "/risk-analysis",
     "/charts",
@@ -617,7 +735,7 @@ foreach (var route in blazorRoutes)
     app.MapFallbackToFile(route, "index.html");
 }
 
-// Only fallback to FeenQR Terminal SPA for root and non-API routes
+// Fallback to the Terminal SPA (gloom-dist)
 if (Directory.Exists(gloomDistPath))
 {
     app.MapFallback(async context =>

@@ -1,0 +1,128 @@
+@typeparam TData
+
+<div class="feen-autoload-pane" style="border: 1px solid var(--feen-border, rgba(242,242,242,0.14)); border-radius: 6px; background: var(--feen-surface, #161b22); padding: 10px;">
+    <div class="d-flex align-center justify-space-between gap-2 mb-2" style="font-size: 11px; color: var(--feen-muted, #8b949e);">
+        <div class="d-flex align-center gap-2">
+            <span style="font-weight: 700; color: var(--feen-text, #e6edf3); text-transform: uppercase;">@Title</span>
+            @if (!string.IsNullOrWhiteSpace(ProvenanceLabel))
+            {
+                <span style="padding: 1px 6px; border-radius: 3px; border: 1px solid var(--feen-border, rgba(242,242,242,0.18)); font-size: 10px;">
+                    @ProvenanceLabel
+                </span>
+            }
+            @if (_lastUpdatedUtc.HasValue)
+            {
+                <span>as of @_lastUpdatedUtc.Value.ToString("HH:mm:ss") UTC</span>
+            }
+        </div>
+        <div class="d-flex align-center gap-2">
+            @if (IsStale)
+            {
+                <span style="color: #F59E0B; font-weight: 600;">Inputs changed — RUN AGAIN</span>
+            }
+            <button type="button" @onclick="ExecuteAsync" disabled="@(_loading || HasMissingRequirements)"
+                    style="padding: 3px 10px; border-radius: 4px; border: 1px solid var(--feen-border, rgba(242,242,242,0.2)); background: #2563eb; color: #fff; font-size: 11px; font-weight: 600; cursor: pointer;">
+                @(_loading ? "Running..." : (_hasResult ? "Re-run" : "RUN"))
+            </button>
+        </div>
+    </div>
+
+    @if (HasMissingRequirements)
+    {
+        <div style="padding: 16px; border: 1px dashed #F59E0B; border-radius: 4px; color: var(--feen-text, #e6edf3);">
+            <div style="font-weight: 700; color: #F59E0B; margin-bottom: 4px;">Needs Setup</div>
+            <div style="font-size: 12px; color: var(--feen-muted, #8b949e);">
+                Missing required configuration: @string.Join(", ", MissingRequirements!)
+            </div>
+        </div>
+    }
+    else if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <div style="padding: 10px; border-radius: 4px; border: 1px solid var(--feen-status-err, #EF4444); color: var(--feen-status-err, #EF4444); font-size: 12px;">
+            @_error
+        </div>
+    }
+    else if (_loading && !_hasResult)
+    {
+        <div style="padding: 18px; text-align: center; color: var(--feen-muted, #8b949e); font-size: 12px;">
+            Loading @Title...
+        </div>
+    }
+    else if (!_hasResult && Policy == AutoLoadPolicy.Manual)
+    {
+        <div style="padding: 16px; border: 1px dashed var(--feen-border, rgba(242,242,242,0.18)); border-radius: 4px;">
+            <div style="font-weight: 600; color: var(--feen-text, #e6edf3); margin-bottom: 4px;">Manual Run Required</div>
+            <div style="font-size: 12px; color: var(--feen-muted, #8b949e); margin-bottom: 10px;">
+                @(ManualPreviewDescription ?? "Heavy quant computation will only run when explicitly triggered.")
+            </div>
+            <button type="button" @onclick="ExecuteAsync"
+                    style="padding: 5px 14px; border-radius: 4px; border: none; background: #2563eb; color: #fff; font-size: 12px; font-weight: 600; cursor: pointer;">
+                RUN NOW
+            </button>
+        </div>
+    }
+    else if (_hasResult && _data is not null && ChildContent is not null)
+    {
+        @ChildContent(_data)
+    }
+</div>
+
+@code {
+    public enum AutoLoadPolicy
+    {
+        AutoRun,
+        Manual
+    }
+
+    [Parameter] public string Title { get; set; } = "Module";
+    [Parameter] public AutoLoadPolicy Policy { get; set; } = AutoLoadPolicy.AutoRun;
+    [Parameter] public string? InputSignature { get; set; }
+    [Parameter] public string? ProvenanceLabel { get; set; }
+    [Parameter] public string? ManualPreviewDescription { get; set; }
+    [Parameter] public IReadOnlyList<string>? MissingRequirements { get; set; }
+    [Parameter] public Func<Task<TData>>? OnRun { get; set; }
+    [Parameter] public RenderFragment<TData>? ChildContent { get; set; }
+
+    private TData? _data;
+    private bool _hasResult;
+    private bool _loading;
+    private string? _error;
+    private string? _lastSignature;
+    private DateTimeOffset? _lastUpdatedUtc;
+
+    private bool HasMissingRequirements => MissingRequirements is { Count: > 0 };
+    private bool IsStale => _hasResult && !string.IsNullOrEmpty(InputSignature) && !string.Equals(_lastSignature, InputSignature, StringComparison.Ordinal);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Policy == AutoLoadPolicy.AutoRun && !HasMissingRequirements && OnRun != null)
+        {
+            await ExecuteAsync();
+        }
+    }
+
+    public async Task ExecuteAsync()
+    {
+        if (OnRun == null || _loading || HasMissingRequirements) return;
+        _loading = true;
+        _error = null;
+        StateHasChanged();
+
+        try
+        {
+            _data = await OnRun();
+            _hasResult = true;
+            _lastSignature = InputSignature;
+            _lastUpdatedUtc = DateTimeOffset.UtcNow;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+}

@@ -1,59 +1,145 @@
 @inherits LayoutComponentBase
+@implements IDisposable
 @inject IJSRuntime JS
 @inject NavigationManager Navigation
+@inject TerminalShellState ShellState
 
-<MudThemeProvider Theme="@customTheme" @bind-IsDarkMode="@isDarkTheme" />
+<MudThemeProvider Theme="@ActiveTheme" @bind-IsDarkMode="@isDarkTheme" />
 <MudDialogProvider />
 <MudSnackbarProvider />
 
-<MudLayout>
-    <MudAppBar Elevation="0" Dense="true" Style="@GetAppBarStyle()">
-        <div class="d-flex align-center gap-4" style="width: 100%; overflow-x: auto; scrollbar-width: none;">
-            <a href="/" class="d-flex align-center gap-2 text-decoration-none" style="flex-shrink: 0;">
-                <img src="images/feenqr-logo.png" alt="FeenQR" style="height: 28px; width: auto; border-radius: 4px;" />
-                <MudText Typo="Typo.h6" Style="@GetBrandStyle()">FeenQR</MudText>
-            </a>
+<div style="@ShellState.CssVariablesStyle">
+    <MudLayout>
+        <MudAppBar Elevation="0" Dense="true" Style="@GetAppBarStyle()">
+            <div class="d-flex align-center gap-3" style="width: 100%; overflow-x: auto; scrollbar-width: none;">
+                <a href="/" class="d-flex align-center gap-2 text-decoration-none" style="flex-shrink: 0;">
+                    <img src="images/feenqr-logo.png" alt="FeenQR" style="height: 28px; width: auto; border-radius: 4px;" />
+                    <MudText Typo="Typo.h6" Style="@GetBrandStyle()">FeenQR</MudText>
+                </a>
 
-            <div class="d-flex align-center gap-1" style="flex-shrink: 0;">
-                <MudButton Href="/" Variant="@GetTabVariant("/")" Color="@GetTabColor("/")" Size="Size.Small" Class="feen-nav-tab">Home</MudButton>
-                <MudButton Href="/dashboard" Variant="@GetTabVariant("/dashboard")" Color="@GetTabColor("/dashboard")" Size="Size.Small" Class="feen-nav-tab">Dashboard</MudButton>
-                <MudButton Href="/market-pulse" Variant="@GetTabVariant("/market-pulse")" Color="@GetTabColor("/market-pulse")" Size="Size.Small" Class="feen-nav-tab">Market Pulse</MudButton>
-                <MudButton Href="/portfolio" Variant="@GetTabVariant("/portfolio")" Color="@GetTabColor("/portfolio")" Size="Size.Small" Class="feen-nav-tab">Portfolio</MudButton>
-                <MudButton Href="/research" Variant="@GetTabVariant("/research")" Color="@GetTabColor("/research")" Size="Size.Small" Class="feen-nav-tab">Research</MudButton>
-                <MudButton Href="/charts" Variant="@GetTabVariant("/charts")" Color="@GetTabColor("/charts")" Size="Size.Small" Class="feen-nav-tab">Charts</MudButton>
-                <MudButton Href="/news" Variant="@GetTabVariant("/news")" Color="@GetTabColor("/news")" Size="Size.Small" Class="feen-nav-tab">News</MudButton>
+                <div class="d-flex align-center gap-1" style="flex-shrink: 0;">
+                    <MudButton Href="/" Variant="@GetTabVariant("/")" Color="@GetTabColor("/")" Size="Size.Small" Class="feen-nav-tab">Home</MudButton>
+                    <MudButton Href="/dashboard" Variant="@GetTabVariant("/dashboard")" Color="@GetTabColor("/dashboard")" Size="Size.Small" Class="feen-nav-tab">Dashboard</MudButton>
+                    <MudButton Href="/market-pulse" Variant="@GetTabVariant("/market-pulse")" Color="@GetTabColor("/market-pulse")" Size="Size.Small" Class="feen-nav-tab">Market Pulse</MudButton>
+                    <MudButton Href="/portfolio" Variant="@GetTabVariant("/portfolio")" Color="@GetTabColor("/portfolio")" Size="Size.Small" Class="feen-nav-tab">Portfolio</MudButton>
+                    <MudButton Href="/backtest-workbench" Variant="@GetTabVariant("/backtest-workbench")" Color="@GetTabColor("/backtest-workbench")" Size="Size.Small" Class="feen-nav-tab">Backtest</MudButton>
+                    <MudButton Href="/surface-analytics" Variant="@GetTabVariant("/surface-analytics")" Color="@GetTabColor("/surface-analytics")" Size="Size.Small" Class="feen-nav-tab">Surfaces</MudButton>
+                    <MudButton Href="/derivatives" Variant="@GetTabVariant("/derivatives")" Color="@GetTabColor("/derivatives")" Size="Size.Small" Class="feen-nav-tab">Derivatives</MudButton>
+                    <MudButton Href="/report-builder" Variant="@GetTabVariant("/report-builder")" Color="@GetTabColor("/report-builder")" Size="Size.Small" Class="feen-nav-tab">Reports</MudButton>
+                    <MudButton Href="/research" Variant="@GetTabVariant("/research")" Color="@GetTabColor("/research")" Size="Size.Small" Class="feen-nav-tab">Research</MudButton>
+                    <MudButton Href="/charts" Variant="@GetTabVariant("/charts")" Color="@GetTabColor("/charts")" Size="Size.Small" Class="feen-nav-tab">Charts</MudButton>
+                    <MudButton Href="/news" Variant="@GetTabVariant("/news")" Color="@GetTabColor("/news")" Size="Size.Small" Class="feen-nav-tab">News</MudButton>
 
-                <MudMenu Label="Analytics" EndIcon="@Icons.Material.Filled.KeyboardArrowDown" Size="Size.Small" Variant="Variant.Text" Color="Color.Inherit" Dense="true" AnchorOrigin="Origin.BottomLeft" TransformOrigin="Origin.TopLeft">
-                    <MudMenuItem Href="/technical-analysis" Icon="@Icons.Material.Filled.Timeline">Technical Analysis</MudMenuItem>
-                    <MudMenuItem Href="/fundamental-analysis" Icon="@Icons.Material.Filled.Assessment">Fundamental Analysis</MudMenuItem>
-                    <MudMenuItem Href="/statistical-analysis" Icon="@Icons.Material.Filled.QueryStats">Statistical Analysis</MudMenuItem>
-                    <MudMenuItem Href="/risk-analysis" Icon="@Icons.Material.Filled.Security">Risk Analysis</MudMenuItem>
-                    <MudMenuItem Href="/sentiment" Icon="@Icons.Material.Filled.SentimentSatisfied">Sentiment Analysis</MudMenuItem>
-                    <MudMenuItem Href="/data" Icon="@Icons.Material.Filled.Storage">Data</MudMenuItem>
-                </MudMenu>
+                    <MudMenu Label="Analytics" EndIcon="@Icons.Material.Filled.KeyboardArrowDown" Size="Size.Small" Variant="Variant.Text" Color="Color.Inherit" Dense="true" AnchorOrigin="Origin.BottomLeft" TransformOrigin="Origin.TopLeft">
+                        <MudMenuItem Href="/technical-analysis" Icon="@Icons.Material.Filled.Timeline">Technical Analysis</MudMenuItem>
+                        <MudMenuItem Href="/fundamental-analysis" Icon="@Icons.Material.Filled.Assessment">Fundamental Analysis</MudMenuItem>
+                        <MudMenuItem Href="/statistical-analysis" Icon="@Icons.Material.Filled.QueryStats">Statistical Analysis</MudMenuItem>
+                        <MudMenuItem Href="/risk-analysis" Icon="@Icons.Material.Filled.Security">Risk Analysis</MudMenuItem>
+                        <MudMenuItem Href="/sentiment" Icon="@Icons.Material.Filled.SentimentSatisfied">Sentiment Analysis</MudMenuItem>
+                        <MudMenuItem Href="/data" Icon="@Icons.Material.Filled.Storage">Data</MudMenuItem>
+                    </MudMenu>
 
-                <MudButton Href="/ai-chat" Variant="@GetTabVariant("/ai-chat")" Color="@GetTabColor("/ai-chat")" Size="Size.Small" StartIcon="@Icons.Material.Filled.SmartToy" Class="feen-nav-tab">FeenBot</MudButton>
+                    <MudButton Href="/ai-chat" Variant="@GetTabVariant("/ai-chat")" Color="@GetTabColor("/ai-chat")" Size="Size.Small" StartIcon="@Icons.Material.Filled.SmartToy" Class="feen-nav-tab">FeenBot</MudButton>
+                </div>
+
+                <MudSpacer />
+
+                <button type="button" @onclick="@(() => ShellState.OpenCommandPalette())"
+                        title="Open Command Bar (Ctrl+K or /)"
+                        style="padding: 3px 10px; border-radius: 4px; border: 1px solid var(--feen-border, rgba(242,242,242,0.2)); background: rgba(255,255,255,0.04); color: var(--feen-muted, #9ca3af); font-size: 11px; cursor: pointer; flex-shrink: 0;">
+                    Cmd (Ctrl+K)
+                </button>
+
+                <select value="@ShellState.Skin" @onchange="OnSkinChanged"
+                        title="Theme skin"
+                        style="padding: 2px 6px; border-radius: 4px; border: 1px solid var(--feen-border, rgba(242,242,242,0.2)); background: transparent; color: inherit; font-size: 11px; flex-shrink: 0;">
+                    <option value="@UiSkin.Default">Classic</option>
+                    <option value="@UiSkin.Obsidian">Obsidian</option>
+                </select>
+
+                <select value="@ShellState.Direction" @onchange="OnDirectionChanged"
+                        title="Price Direction Palette (GreenUp / RedUp APAC / ColorBlindSafe)"
+                        style="padding: 2px 6px; border-radius: 4px; border: 1px solid var(--feen-border, rgba(242,242,242,0.2)); background: transparent; color: inherit; font-size: 11px; flex-shrink: 0;">
+                    <option value="@DirectionPalette.GreenUp">Green ↑</option>
+                    <option value="@DirectionPalette.RedUp">Red ↑ (APAC)</option>
+                    <option value="@DirectionPalette.ColorBlindSafe">CVD (Blue/Orange)</option>
+                </select>
+
+                <MudIconButton Icon="@GetThemeIcon()" Color="Color.Inherit" OnClick="@ToggleTheme" Size="Size.Small" title="Toggle theme" />
             </div>
+        </MudAppBar>
 
-            <MudSpacer />
+        <MudMainContent Style="@GetMainContentStyle()">
+            <PushpinBar />
+            @Body
+        </MudMainContent>
+    </MudLayout>
 
-            <MudIconButton Icon="@GetThemeIcon()" Color="Color.Inherit" OnClick="@ToggleTheme" Size="Size.Small" title="Toggle theme" />
-        </div>
-    </MudAppBar>
-
-    <MudMainContent Style="@GetMainContentStyle()">
-        @Body
-    </MudMainContent>
-</MudLayout>
-
-<AskFeen />
+    <CommandPaletteModal />
+    <AskFeen />
+</div>
 
 @code {
     private bool isDarkTheme = true;
+    private DotNetObjectReference<MainLayout>? _selfRef;
 
-    private async void ToggleTheme()
+    protected override void OnInitialized()
+    {
+        ShellState.OnChange += HandleShellChange;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _selfRef = DotNetObjectReference.Create(this);
+            try
+            {
+                await JS.InvokeVoidAsync("feenqrKeys.attach", _selfRef);
+            }
+            catch { }
+            try
+            {
+                var saved = await JS.InvokeAsync<string?>("localStorage.getItem", "feenqr.skin");
+                if (Enum.TryParse<UiSkin>(saved, true, out var skin) && skin != ShellState.Skin)
+                    ShellState.SetSkin(skin);
+            }
+            catch { }
+        }
+    }
+
+    [JSInvokable]
+    public void OpenCommandPaletteFromJs() => ShellState.OpenCommandPalette();
+
+    [JSInvokable]
+    public void CloseCommandPaletteFromJs() => ShellState.CloseCommandPalette();
+
+    private void HandleShellChange() => InvokeAsync(StateHasChanged);
+
+    private async Task OnSkinChanged(ChangeEventArgs e)
+    {
+        if (Enum.TryParse<UiSkin>(e.Value?.ToString(), true, out var skin))
+        {
+            ShellState.SetSkin(skin);
+            try { await JS.InvokeVoidAsync("localStorage.setItem", "feenqr.skin", skin.ToString()); } catch { }
+        }
+    }
+
+    private bool Obsidian => ShellState.Skin == UiSkin.Obsidian && isDarkTheme;
+    private MudTheme ActiveTheme => Obsidian ? obsidianTheme : customTheme;
+
+    private void OnDirectionChanged(ChangeEventArgs e)
+    {
+        if (Enum.TryParse<DirectionPalette>(e.Value?.ToString(), true, out var dir))
+        {
+            ShellState.SetDirection(dir);
+        }
+    }
+
+    private async Task ToggleTheme()
     {
         isDarkTheme = !isDarkTheme;
+        ShellState.SetDark(isDarkTheme);
         StateHasChanged();
 
         try
@@ -66,13 +152,13 @@
     private string GetThemeIcon() => isDarkTheme ? Icons.Material.Filled.LightMode : Icons.Material.Filled.DarkMode;
 
     private string GetAppBarStyle() =>
-        $"background: {(isDarkTheme ? "#1f232c" : "#f6f8fa")}; color: {(isDarkTheme ? "#f2f2f2" : "#24292f")}; border-bottom: 1px solid {(isDarkTheme ? "rgba(242, 242, 242, 0.14)" : "#d0d7de")}; padding: 0 16px;";
+        $"background: {(Obsidian ? "#050505" : isDarkTheme ? "#1f232c" : "#f6f8fa")}; color: {(isDarkTheme ? "#f2f2f2" : "#24292f")}; border-bottom: 1px solid {(isDarkTheme ? "rgba(242, 242, 242, 0.14)" : "#d0d7de")}; padding: 0 16px;";
 
     private string GetBrandStyle() =>
-        $"font-weight: 700; font-family: 'Google Sans', Arial, sans-serif; color: {(isDarkTheme ? "#ffffff" : "#0b1220")};";
+        $"font-weight: 700; color: {(isDarkTheme ? "#ffffff" : "#0b1220")};";
 
     private string GetMainContentStyle() =>
-        $"padding-top: 48px; background: {(isDarkTheme ? "#272a34" : "#ffffff")}; min-height: 100vh;";
+        $"padding-top: 48px; background: {(Obsidian ? "#000000" : isDarkTheme ? "#272a34" : "#ffffff")}; min-height: 100vh;";
 
     private bool IsActive(string href)
     {
@@ -84,6 +170,33 @@
     private Variant GetTabVariant(string href) => IsActive(href) ? Variant.Filled : Variant.Text;
 
     private Color GetTabColor(string href) => IsActive(href) ? Color.Primary : Color.Inherit;
+
+    public void Dispose()
+    {
+        ShellState.OnChange -= HandleShellChange;
+        _selfRef?.Dispose();
+    }
+
+    private MudTheme obsidianTheme = new MudTheme
+    {
+        PaletteDark = new PaletteDark
+        {
+            Primary = "#ff9800",
+            Secondary = "#2563eb",
+            Success = "#00d26a",
+            Warning = "#ff9800",
+            Error = "#ff4d4f",
+            Info = "#38bdf8",
+            Dark = "#0a0a0a",
+            Background = "#000000",
+            Surface = "#0a0a0a",
+            AppbarBackground = "#050505",
+            TextPrimary = "#e6e6e6",
+            TextSecondary = "#8a8f98",
+            LinesDefault = "#242424"
+        },
+        LayoutProperties = new LayoutProperties { DefaultBorderRadius = "2px" }
+    };
 
     private MudTheme customTheme = new MudTheme
     {

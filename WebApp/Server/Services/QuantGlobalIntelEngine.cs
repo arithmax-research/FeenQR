@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using QuantResearchAgent.Services;
+using QuantResearchAgent.Services.News;
 
 namespace Server.Services;
 
@@ -43,6 +44,8 @@ public sealed class IntelWireResult
     public List<KeywordSpikeRow> VelocitySpikes { get; set; } = new();
     public List<MonitorHitSummary> Monitors { get; set; } = new();
     public List<IntelWireItem> Items { get; set; } = new();
+    public List<NewsStoryCluster> Clusters { get; set; } = new();
+    public List<NewsCorrelationSignal> Signals { get; set; } = new();
     public List<string> Warnings { get; set; } = new();
 }
 
@@ -122,6 +125,83 @@ public sealed class PolymarketBoard
     public List<string> Warnings { get; set; } = new();
 }
 
+// ── All-Country Global Macro Map & On-Demand Country Intelligence Dossier ────
+
+public sealed record GlobalCountrySummaryRow(
+    string Iso2,
+    string Iso3,
+    string CountryName,
+    string Region,
+    string ProxyEtf,
+    string FxPair,
+    string CurrencyCode,
+    double? GdpUsdBillions,
+    double? GdpGrowthPct,
+    double? InflationPct,
+    double? UnemploymentPct,
+    double? DebtToGdpPct,
+    double? CurrentAccountPct,
+    double? PopulationMillions,
+    string? MacroYear,
+    int OfacEntityCount,
+    double CompositeRiskScore,
+    string RiskTier);
+
+public sealed class GlobalMacroMapBoard
+{
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+    public int TotalCountries { get; set; }
+    public Dictionary<string, GlobalCountrySummaryRow> Countries { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public List<string> Warnings { get; set; } = new();
+}
+
+public sealed record CountryHeadlineItem(
+    string Title,
+    string Source,
+    string Url,
+    string SeenDate,
+    double? Tone);
+
+public sealed class CountryDossierResult
+{
+    public string Iso2 { get; set; } = string.Empty;
+    public string Iso3 { get; set; } = string.Empty;
+    public string CountryName { get; set; } = string.Empty;
+    public string Region { get; set; } = string.Empty;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+    public double CompositeRiskScore { get; set; }
+    public string RiskTier { get; set; } = "WATCH";
+
+    // Macro fundamentals (World Bank / BIS)
+    public double? GdpUsdBillions { get; set; }
+    public double? GdpGrowthPct { get; set; }
+    public double? InflationPct { get; set; }
+    public double? UnemploymentPct { get; set; }
+    public double? DebtToGdpPct { get; set; }
+    public double? CurrentAccountPct { get; set; }
+    public double? PopulationMillions { get; set; }
+    public double? BisCreditToGdpPct { get; set; }
+    public string? MacroYear { get; set; }
+
+    // Markets & FX
+    public string ProxyEtf { get; set; } = string.Empty;
+    public double? EtfLastPrice { get; set; }
+    public double? EtfChange21dPct { get; set; }
+    public double? EtfAnnVolPct { get; set; }
+    public string FxPair { get; set; } = string.Empty;
+    public string CurrencyCode { get; set; } = string.Empty;
+    public double? FxSpot { get; set; }
+    public double? FxChange21dPct { get; set; }
+
+    // Geopolitics & Sanctions
+    public int GdeltArticleCount24h { get; set; }
+    public double? GdeltAvgTone { get; set; }
+    public int OfacEntityCount { get; set; }
+    public List<OfacProgramStat> OfacTopPrograms { get; set; } = new();
+    public List<CountryHeadlineItem> Headlines { get; set; } = new();
+    public List<string> Warnings { get; set; } = new();
+}
+
 /// <summary>
 /// Live Global Intelligence Aggregator: Multi-Category RSS Wire with Keyword Velocity
 /// & Persisted Monitors, GDELT + BIS + Market Vol + OFAC Country Instability Index (CII),
@@ -132,6 +212,7 @@ public sealed class QuantGlobalIntelEngine
     private readonly MarketDataService _marketData;
     private readonly QuantResearchStore _store;
     private readonly ILogger<QuantGlobalIntelEngine> _logger;
+    private readonly NewsIntelligencePipeline _newsPipeline;
 
     private static readonly HttpClient PublicHttp = CreateClient();
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
@@ -144,6 +225,86 @@ public sealed class QuantGlobalIntelEngine
     private static (DateTime Expires, List<OfacEntityRow> Entities, List<OfacProgramStat> Programs, List<string> Warnings) _ofacCache;
     private static (DateTime Expires, CountryRiskBoard? Data) _ciiCache;
     private static (DateTime Expires, PolymarketBoard? Data) _polyCache;
+    private static (DateTime Expires, GlobalMacroMapBoard? Data) _globalMacroCache;
+    private static readonly ConcurrentDictionary<string, (DateTime Expires, CountryDossierResult Data)> _countryDossierCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private sealed record CountryMarketSpec(string Etf, string FxPair, string Currency, string OfacKeyword);
+
+    private static readonly Dictionary<string, CountryMarketSpec> CountryMarkets = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["US"] = new("SPY", "DX-Y.NYB", "USD", "UNITED STATES"),
+        ["CA"] = new("EWC", "CAD=X", "CAD", "CANADA"),
+        ["MX"] = new("EWW", "MXN=X", "MXN", "MEXICO"),
+        ["BR"] = new("EWZ", "BRL=X", "BRL", "BRAZIL"),
+        ["AR"] = new("ARGT", "ARS=X", "ARS", "ARGENTINA"),
+        ["CL"] = new("ECH", "CLP=X", "CLP", "CHILE"),
+        ["CO"] = new("GXG", "COP=X", "COP", "COLOMBIA"),
+        ["PE"] = new("EPU", "PEN=X", "PEN", "PERU"),
+        ["VE"] = new("", "VES=X", "VES", "VENEZUELA"),
+        ["CU"] = new("", "", "CUP", "CUBA"),
+        ["GB"] = new("EWU", "GBPUSD=X", "GBP", "UNITED KINGDOM"),
+        ["IE"] = new("EIRL", "EURUSD=X", "EUR", "IRELAND"),
+        ["FR"] = new("EWQ", "EURUSD=X", "EUR", "FRANCE"),
+        ["DE"] = new("EWG", "EURUSD=X", "EUR", "GERMANY"),
+        ["NL"] = new("EWN", "EURUSD=X", "EUR", "NETHERLANDS"),
+        ["BE"] = new("EWK", "EURUSD=X", "EUR", "BELGIUM"),
+        ["CH"] = new("EWL", "CHF=X", "CHF", "SWITZERLAND"),
+        ["AT"] = new("EWO", "EURUSD=X", "EUR", "AUSTRIA"),
+        ["IT"] = new("EWI", "EURUSD=X", "EUR", "ITALY"),
+        ["ES"] = new("EWP", "EURUSD=X", "EUR", "SPAIN"),
+        ["PT"] = new("PGAL", "EURUSD=X", "EUR", "PORTUGAL"),
+        ["SE"] = new("EWD", "SEK=X", "SEK", "SWEDEN"),
+        ["NO"] = new("ENOR", "NOK=X", "NOK", "NORWAY"),
+        ["DK"] = new("EDEN", "DKK=X", "DKK", "DENMARK"),
+        ["FI"] = new("EFNL", "EURUSD=X", "EUR", "FINLAND"),
+        ["PL"] = new("EPOL", "PLN=X", "PLN", "POLAND"),
+        ["CZ"] = new("", "CZK=X", "CZK", "CZECH"),
+        ["HU"] = new("", "HUF=X", "HUF", "HUNGARY"),
+        ["GR"] = new("GREK", "EURUSD=X", "EUR", "GREECE"),
+        ["RO"] = new("", "RON=X", "RON", "ROMANIA"),
+        ["UA"] = new("", "UAH=X", "UAH", "UKRAINE"),
+        ["BY"] = new("", "", "BYN", "BELARUS"),
+        ["RU"] = new("USO", "RUB=X", "RUB", "RUSSIA"),
+        ["TR"] = new("TUR", "TRY=X", "TRY", "TURKEY"),
+        ["IL"] = new("EIS", "ILS=X", "ILS", "ISRAEL"),
+        ["SA"] = new("KSA", "SAR=X", "SAR", "SAUDI"),
+        ["AE"] = new("UAE", "AED=X", "AED", "EMIRATES"),
+        ["QA"] = new("QAT", "QAR=X", "QAR", "QATAR"),
+        ["KW"] = new("KWT", "KWD=X", "KWD", "KUWAIT"),
+        ["IR"] = new("BNO", "", "IRR", "IRAN"),
+        ["IQ"] = new("", "IQD=X", "IQD", "IRAQ"),
+        ["SY"] = new("", "", "SYP", "SYRIA"),
+        ["LB"] = new("", "", "LBP", "LEBANON"),
+        ["EG"] = new("EGPT", "EGP=X", "EGP", "EGYPT"),
+        ["MA"] = new("", "MAD=X", "MAD", "MOROCCO"),
+        ["ZA"] = new("EZA", "ZAR=X", "ZAR", "SOUTH AFRICA"),
+        ["NG"] = new("NGE", "NGN=X", "NGN", "NIGERIA"),
+        ["KE"] = new("", "KES=X", "KES", "KENYA"),
+        ["GH"] = new("", "GHS=X", "GHS", "GHANA"),
+        ["ET"] = new("", "ETB=X", "ETB", "ETHIOPIA"),
+        ["TZ"] = new("", "TZS=X", "TZS", "TANZANIA"),
+        ["UG"] = new("", "UGX=X", "UGX", "UGANDA"),
+        ["CN"] = new("FXI", "CNY=X", "CNY", "CHINA"),
+        ["HK"] = new("EWH", "HKD=X", "HKD", "HONG KONG"),
+        ["TW"] = new("EWT", "TWD=X", "TWD", "TAIWAN"),
+        ["JP"] = new("EWJ", "JPY=X", "JPY", "JAPAN"),
+        ["KR"] = new("EWY", "KRW=X", "KRW", "KOREA"),
+        ["KP"] = new("", "", "KPW", "NORTH KOREA"),
+        ["IN"] = new("INDA", "INR=X", "INR", "INDIA"),
+        ["PK"] = new("PAK", "PKR=X", "PKR", "PAKISTAN"),
+        ["BD"] = new("", "BDT=X", "BDT", "BANGLADESH"),
+        ["LK"] = new("", "LKR=X", "LKR", "SRI LANKA"),
+        ["ID"] = new("EIDO", "IDR=X", "IDR", "INDONESIA"),
+        ["TH"] = new("THD", "THB=X", "THB", "THAILAND"),
+        ["MY"] = new("EWM", "MYR=X", "MYR", "MALAYSIA"),
+        ["SG"] = new("EWS", "SGD=X", "SGD", "SINGAPORE"),
+        ["PH"] = new("EPHE", "PHP=X", "PHP", "PHILIPPINES"),
+        ["VN"] = new("VNM", "VND=X", "VND", "VIETNAM"),
+        ["MM"] = new("", "", "MMK", "BURMA"),
+        ["KZ"] = new("", "KZT=X", "KZT", "KAZAKHSTAN"),
+        ["AU"] = new("EWA", "AUDUSD=X", "AUD", "AUSTRALIA"),
+        ["NZ"] = new("ENZL", "NZDUSD=X", "NZD", "NEW ZEALAND"),
+    };
 
     private sealed record RssFeedSpec(string Source, string Category, string Url);
 
@@ -227,11 +388,13 @@ public sealed class QuantGlobalIntelEngine
     public QuantGlobalIntelEngine(
         MarketDataService marketData,
         QuantResearchStore store,
-        ILogger<QuantGlobalIntelEngine> logger)
+        ILogger<QuantGlobalIntelEngine> logger,
+        NewsIntelligencePipeline? newsPipeline = null)
     {
         _marketData = marketData;
         _store = store;
         _logger = logger;
+        _newsPipeline = newsPipeline ?? new NewsIntelligencePipeline();
 
         _monitorsFile = Path.Combine(_store.StoreDirectory, "monitors.json");
         _monitors = LoadMonitorsSync();
@@ -422,6 +585,23 @@ public sealed class QuantGlobalIntelEngine
         }
 
         var outItems = filtered.Take(limit).ToList();
+        var nowUtc = DateTimeOffset.UtcNow;
+        var nlpInputs = annotated.Select(i =>
+        {
+            var pub = DateTimeOffset.TryParseExact(
+                i.PublishedUtc,
+                "yyyy-MM-dd HH:mm 'UTC'",
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal,
+                out var dto)
+                ? dto
+                : nowUtc;
+            return new NewsArticleInput(i.Id, i.Title, i.Source, i.Category, pub, i.Summary);
+        }).ToList();
+
+        var clusters = _newsPipeline.ClusterArticles(nlpInputs, nowUtc).Take(30).ToList();
+        var signals = _newsPipeline.DetectSignals(nlpInputs, nowUtc);
+
         return new IntelWireResult
         {
             UpdatedAt = DateTime.UtcNow,
@@ -431,6 +611,8 @@ public sealed class QuantGlobalIntelEngine
             VelocitySpikes = spikes,
             Monitors = monitors.Select(m => new MonitorHitSummary(m.Id, m.Name, m.Keywords, m.Severity, hitCounts.GetValueOrDefault(m.Id))).ToList(),
             Items = outItems,
+            Clusters = clusters,
+            Signals = signals,
             Warnings = warnings,
         };
     }
@@ -990,6 +1172,423 @@ public sealed class QuantGlobalIntelEngine
         if (l.Contains("ai") || l.Contains("openai") || l.Contains("nvidia") || l.Contains("apple") || l.Contains("tesla") || l.Contains("s&p") || l.Contains("nasdaq") || l.Contains("gold") || l.Contains("oil"))
             return "Markets & Tech";
         return "Other Events";
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // 5. ALL-COUNTRY GLOBAL MACRO MAP & ON-DEMAND COUNTRY INTELLIGENCE DOSSIER
+    // ══════════════════════════════════════════════════════════════════════════
+
+    public async Task<GlobalMacroMapBoard> GetGlobalMacroMapAsync(CancellationToken ct = default)
+    {
+        if (_globalMacroCache.Data != null && _globalMacroCache.Expires > DateTime.UtcNow)
+            return _globalMacroCache.Data;
+
+        var warnings = new List<string>();
+        var metaTask = FetchWorldBankCountryMetaAsync(ct);
+        var gdpTask = FetchWorldBankAllIndicatorAsync("NY.GDP.MKTP.CD", ct);
+        var gdpGrTask = FetchWorldBankAllIndicatorAsync("NY.GDP.MKTP.KD.ZG", ct);
+        var inflTask = FetchWorldBankAllIndicatorAsync("FP.CPI.TOTL.ZG", ct);
+        var unempTask = FetchWorldBankAllIndicatorAsync("SL.UEM.TOTL.ZS", ct);
+        var debtTask = FetchWorldBankAllIndicatorAsync("GC.DOD.TOTL.GD.ZS", ct);
+        var cabTask = FetchWorldBankAllIndicatorAsync("BN.CAB.XOKA.GD.ZS", ct);
+        var popTask = FetchWorldBankAllIndicatorAsync("SP.POP.TOTL", ct);
+        var ofacTask = EnsureOfacLoadedAsync(ct);
+
+        await Task.WhenAll(metaTask, gdpTask, gdpGrTask, inflTask, unempTask, debtTask, cabTask, popTask, ofacTask);
+
+        var meta = metaTask.Result;
+        var gdpMap = gdpTask.Result;
+        var gdpGrMap = gdpGrTask.Result;
+        var inflMap = inflTask.Result;
+        var unempMap = unempTask.Result;
+        var debtMap = debtTask.Result;
+        var cabMap = cabTask.Result;
+        var popMap = popTask.Result;
+        var ofac = ofacTask.Result;
+
+        if (meta.Count == 0)
+            warnings.Add("World Bank country metadata unreachable; falling back to mapped jurisdictions.");
+
+        // Map cached CII scores if already computed
+        var ciiByCode = new Dictionary<string, CountryRiskRow>(StringComparer.OrdinalIgnoreCase);
+        if (_ciiCache.Data != null)
+        {
+            foreach (var r in _ciiCache.Data.Countries)
+                ciiByCode[r.CountryCode] = r;
+        }
+
+        // Union all ISO-2 codes from World Bank + CountryMarkets
+        var allCodes = new HashSet<string>(meta.Keys, StringComparer.OrdinalIgnoreCase);
+        foreach (var k in CountryMarkets.Keys) allCodes.Add(k);
+        foreach (var k in gdpMap.Keys) allCodes.Add(k);
+
+        var countries = new Dictionary<string, GlobalCountrySummaryRow>(StringComparer.OrdinalIgnoreCase);
+        foreach (var iso2 in allCodes)
+        {
+            if (iso2.Length != 2) continue;
+            meta.TryGetValue(iso2, out var m);
+            CountryMarkets.TryGetValue(iso2, out var mkt);
+
+            string name = !string.IsNullOrWhiteSpace(m.Name) ? m.Name : iso2;
+            string iso3 = !string.IsNullOrWhiteSpace(m.Iso3) ? m.Iso3 : iso2;
+            string region = !string.IsNullOrWhiteSpace(m.Region) ? m.Region : "Global";
+
+            double? gdpB = gdpMap.TryGetValue(iso2, out var gVal) ? Math.Round(gVal.Value / 1e9, 2) : null;
+            double? gdpGr = gdpGrMap.TryGetValue(iso2, out var grVal) ? Math.Round(grVal.Value, 2) : null;
+            double? infl = inflMap.TryGetValue(iso2, out var iVal) ? Math.Round(iVal.Value, 2) : null;
+            double? unemp = unempMap.TryGetValue(iso2, out var uVal) ? Math.Round(uVal.Value, 2) : null;
+            double? debt = debtMap.TryGetValue(iso2, out var dVal) ? Math.Round(dVal.Value, 1) : null;
+            double? cab = cabMap.TryGetValue(iso2, out var cVal) ? Math.Round(cVal.Value, 2) : null;
+            double? popM = popMap.TryGetValue(iso2, out var pVal) ? Math.Round(pVal.Value / 1e6, 2) : null;
+            string? year = grVal.Year ?? iVal.Year ?? gVal.Year ?? uVal.Year;
+
+            string ofacKey = mkt?.OfacKeyword ?? name.ToUpperInvariant();
+            int ofacHits = ofacKey.Length >= 4
+                ? ofac.Entities.Count(e =>
+                    e.Program.Contains(ofacKey, StringComparison.OrdinalIgnoreCase) ||
+                    e.Remarks.Contains(ofacKey, StringComparison.OrdinalIgnoreCase))
+                : 0;
+
+            double riskScore;
+            string riskTier;
+            if (ciiByCode.TryGetValue(iso2, out var ciiRow))
+            {
+                riskScore = ciiRow.CompositeScore;
+                riskTier = ciiRow.Tier;
+            }
+            else
+            {
+                riskScore = ComputeMacroCompositeRisk(gdpGr, infl, unemp, debt, cab, ofacHits);
+                riskTier = ClassifyRiskTier(riskScore);
+            }
+
+            countries[iso2] = new GlobalCountrySummaryRow(
+                Iso2: iso2,
+                Iso3: iso3,
+                CountryName: name,
+                Region: region,
+                ProxyEtf: mkt?.Etf ?? "",
+                FxPair: mkt?.FxPair ?? "",
+                CurrencyCode: mkt?.Currency ?? "",
+                GdpUsdBillions: gdpB,
+                GdpGrowthPct: gdpGr,
+                InflationPct: infl,
+                UnemploymentPct: unemp,
+                DebtToGdpPct: debt,
+                CurrentAccountPct: cab,
+                PopulationMillions: popM,
+                MacroYear: year,
+                OfacEntityCount: ofacHits,
+                CompositeRiskScore: riskScore,
+                RiskTier: riskTier);
+        }
+
+        var board = new GlobalMacroMapBoard
+        {
+            UpdatedAt = DateTime.UtcNow,
+            TotalCountries = countries.Count,
+            Countries = countries,
+            Warnings = warnings,
+        };
+
+        if (countries.Count > 20)
+            _globalMacroCache = (DateTime.UtcNow.AddHours(6), board);
+
+        return board;
+    }
+
+    public async Task<CountryDossierResult> GetCountryDossierAsync(string iso2, string? fallbackName = null, CancellationToken ct = default)
+    {
+        var code = (iso2 ?? "US").Trim().ToUpperInvariant();
+        if (code.Length > 3) code = code[..2];
+
+        if (_countryDossierCache.TryGetValue(code, out var cached) && cached.Expires > DateTime.UtcNow)
+            return cached.Data;
+
+        var warnings = new List<string>();
+        var macroBoard = await GetGlobalMacroMapAsync(ct);
+        macroBoard.Countries.TryGetValue(code, out var baseRow);
+        CountryMarkets.TryGetValue(code, out var mkt);
+
+        string countryName = !string.IsNullOrWhiteSpace(baseRow?.CountryName) && baseRow.CountryName != code
+            ? baseRow.CountryName
+            : (!string.IsNullOrWhiteSpace(fallbackName) ? fallbackName.Trim() : code);
+
+        string gdeltQuery = $"\"{countryName}\" (economy OR market OR inflation OR \"central bank\" OR trade OR sanctions OR conflict)";
+        string etfSym = mkt?.Etf ?? baseRow?.ProxyEtf ?? "";
+        string fxSym = mkt?.FxPair ?? baseRow?.FxPair ?? "";
+
+        var gdeltTask = FetchGdeltCountryDossierAsync(gdeltQuery, ct);
+        var etfTask = !string.IsNullOrWhiteSpace(etfSym)
+            ? FetchInstrumentSnapshotAsync(etfSym, ct)
+            : Task.FromResult<(double? Last, double? Chg21d, double? AnnVol)>((null, null, null));
+        var fxTask = !string.IsNullOrWhiteSpace(fxSym)
+            ? FetchInstrumentSnapshotAsync(fxSym, ct)
+            : Task.FromResult<(double? Last, double? Chg21d, double? AnnVol)>((null, null, null));
+        var bisTask = FetchBisCreditToGdpAsync(code, ct);
+        var ofacTask = EnsureOfacLoadedAsync(ct);
+
+        await Task.WhenAll(gdeltTask, etfTask, fxTask, bisTask, ofacTask);
+
+        var (artCount, avgTone, headlines) = gdeltTask.Result;
+        var (etfLast, etfChg21, etfVol) = etfTask.Result;
+        var (fxSpot, fxChg21, _) = fxTask.Result;
+        double? bisCredit = bisTask.Result;
+        var ofac = ofacTask.Result;
+
+        string ofacKey = mkt?.OfacKeyword ?? countryName.ToUpperInvariant();
+        var ofacMatches = ofacKey.Length >= 4
+            ? ofac.Entities.Where(e =>
+                e.Program.Contains(ofacKey, StringComparison.OrdinalIgnoreCase) ||
+                e.Remarks.Contains(ofacKey, StringComparison.OrdinalIgnoreCase)).ToList()
+            : new List<OfacEntityRow>();
+
+        var topPrograms = ofacMatches
+            .GroupBy(e => string.IsNullOrWhiteSpace(e.Program) ? "OTHER" : e.Program)
+            .Select(g => new OfacProgramStat(g.Key, g.Count()))
+            .OrderByDescending(p => p.Count)
+            .Take(4)
+            .ToList();
+
+        double macroRisk = ComputeMacroCompositeRisk(
+            baseRow?.GdpGrowthPct,
+            baseRow?.InflationPct,
+            baseRow?.UnemploymentPct,
+            baseRow?.DebtToGdpPct,
+            baseRow?.CurrentAccountPct,
+            ofacMatches.Count);
+
+        double gdeltVolNorm = Math.Clamp((artCount / 220.0) * 60.0, 0, 60);
+        double gdeltTonePenalty = avgTone.HasValue ? Math.Clamp((-avgTone.Value) * 6.5, 0, 40) : 12.0;
+        double gdeltScore = Math.Clamp(gdeltVolNorm + gdeltTonePenalty, 5, 100);
+        double marketVolScore = etfVol.HasValue
+            ? Math.Clamp(((etfVol.Value - 10.0) / 35.0) * 75.0 + Math.Max(0, -(etfChg21 ?? 0) * 2.5), 5, 100)
+            : macroRisk;
+
+        double composite = Math.Round(Math.Clamp(
+            macroRisk * 0.45 + gdeltScore * 0.35 + marketVolScore * 0.20,
+            5, 99), 1);
+
+        var dossier = new CountryDossierResult
+        {
+            Iso2 = code,
+            Iso3 = baseRow?.Iso3 ?? code,
+            CountryName = countryName,
+            Region = baseRow?.Region ?? "Global",
+            UpdatedAt = DateTime.UtcNow,
+            CompositeRiskScore = composite,
+            RiskTier = ClassifyRiskTier(composite),
+
+            GdpUsdBillions = baseRow?.GdpUsdBillions,
+            GdpGrowthPct = baseRow?.GdpGrowthPct,
+            InflationPct = baseRow?.InflationPct,
+            UnemploymentPct = baseRow?.UnemploymentPct,
+            DebtToGdpPct = baseRow?.DebtToGdpPct,
+            CurrentAccountPct = baseRow?.CurrentAccountPct,
+            PopulationMillions = baseRow?.PopulationMillions,
+            BisCreditToGdpPct = bisCredit.HasValue ? Math.Round(bisCredit.Value, 1) : null,
+            MacroYear = baseRow?.MacroYear,
+
+            ProxyEtf = etfSym,
+            EtfLastPrice = etfLast.HasValue ? Math.Round(etfLast.Value, 2) : null,
+            EtfChange21dPct = etfChg21.HasValue ? Math.Round(etfChg21.Value, 2) : null,
+            EtfAnnVolPct = etfVol.HasValue ? Math.Round(etfVol.Value, 1) : null,
+            FxPair = fxSym,
+            CurrencyCode = mkt?.Currency ?? baseRow?.CurrencyCode ?? "",
+            FxSpot = fxSpot.HasValue ? Math.Round(fxSpot.Value, 4) : null,
+            FxChange21dPct = fxChg21.HasValue ? Math.Round(fxChg21.Value, 2) : null,
+
+            GdeltArticleCount24h = artCount,
+            GdeltAvgTone = avgTone.HasValue ? Math.Round(avgTone.Value, 2) : null,
+            OfacEntityCount = ofacMatches.Count,
+            OfacTopPrograms = topPrograms,
+            Headlines = headlines,
+            Warnings = warnings,
+        };
+
+        _countryDossierCache[code] = (DateTime.UtcNow.AddMinutes(20), dossier);
+        return dossier;
+    }
+
+    private static double ComputeMacroCompositeRisk(
+        double? gdpGrowth, double? inflation, double? unemployment, double? debtToGdp, double? currentAccount, int ofacHits)
+    {
+        double inflStress = inflation.HasValue
+            ? Math.Clamp(Math.Max(0, Math.Abs(inflation.Value - 2.2) * 3.0), 0, 55)
+            : 16.0;
+        double growthStress = gdpGrowth.HasValue
+            ? Math.Clamp((2.5 - gdpGrowth.Value) * 6.5, 0, 35)
+            : 12.0;
+        double unempStress = unemployment.HasValue
+            ? Math.Clamp((unemployment.Value - 4.0) * 1.8, 0, 25)
+            : 8.0;
+        double debtStress = debtToGdp.HasValue
+            ? Math.Clamp((debtToGdp.Value - 55.0) * 0.28, 0, 22)
+            : 6.0;
+        double cabStress = currentAccount.HasValue && currentAccount.Value < -3.0
+            ? Math.Clamp((-currentAccount.Value - 3.0) * 2.5, 0, 18)
+            : 0.0;
+        double ofacStress = ofacHits switch
+        {
+            >= 500 => 42,
+            >= 100 => 30,
+            >= 25 => 20,
+            >= 5 => 10,
+            _ => 0,
+        };
+        return Math.Round(Math.Clamp(12.0 + inflStress * 0.55 + growthStress * 0.50 + unempStress * 0.35 + debtStress * 0.40 + cabStress * 0.35 + ofacStress, 8, 97), 1);
+    }
+
+    private static string ClassifyRiskTier(double score) => score switch
+    {
+        >= 68 => "CRITICAL",
+        >= 52 => "ELEVATED",
+        >= 36 => "WATCH",
+        _ => "STABLE",
+    };
+
+    private async Task<Dictionary<string, (string Iso3, string Name, string Region)>> FetchWorldBankCountryMetaAsync(CancellationToken ct)
+    {
+        var map = new Dictionary<string, (string, string, string)>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            using var resp = await PublicHttp.GetAsync("https://api.worldbank.org/v2/country?format=json&per_page=320", ct);
+            if (!resp.IsSuccessStatusCode) return map;
+            var json = await resp.Content.ReadAsStringAsync(ct);
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() < 2) return map;
+
+            foreach (var el in doc.RootElement[1].EnumerateArray())
+            {
+                string regionId = el.TryGetProperty("region", out var regEl) ? GetJsonStr(regEl, "id") : "";
+                if (string.Equals(regionId, "NA", StringComparison.OrdinalIgnoreCase)) continue; // skip World Bank aggregate regions
+                string iso2 = GetJsonStr(el, "iso2Code").Trim().ToUpperInvariant();
+                string iso3 = GetJsonStr(el, "id").Trim().ToUpperInvariant();
+                string name = GetJsonStr(el, "name").Trim();
+                string regionName = el.TryGetProperty("region", out var rnEl) ? GetJsonStr(rnEl, "value") : "Global";
+                if (iso2.Length == 2 && !string.IsNullOrWhiteSpace(name))
+                    map[iso2] = (iso3, name, regionName);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "World Bank country metadata fetch failed");
+        }
+        return map;
+    }
+
+    private async Task<Dictionary<string, (double Value, string? Year)>> FetchWorldBankAllIndicatorAsync(string indicator, CancellationToken ct)
+    {
+        var map = new Dictionary<string, (double, string?)>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var url = $"https://api.worldbank.org/v2/country/all/indicator/{indicator}?format=json&mrnev=1&per_page=350";
+            using var resp = await PublicHttp.GetAsync(url, ct);
+            if (!resp.IsSuccessStatusCode) return map;
+            var json = await resp.Content.ReadAsStringAsync(ct);
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array || doc.RootElement.GetArrayLength() < 2) return map;
+
+            foreach (var el in doc.RootElement[1].EnumerateArray())
+            {
+                if (!el.TryGetProperty("value", out var vEl) || vEl.ValueKind != JsonValueKind.Number) continue;
+                string iso2 = el.TryGetProperty("country", out var cEl) ? GetJsonStr(cEl, "id").Trim().ToUpperInvariant() : "";
+                if (iso2.Length != 2) continue;
+                string? yr = GetJsonStr(el, "date");
+                map[iso2] = (vEl.GetDouble(), string.IsNullOrWhiteSpace(yr) ? null : yr);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "World Bank indicator {Indicator} bulk fetch failed", indicator);
+        }
+        return map;
+    }
+
+    private async Task<(int Count, double? AvgTone, List<CountryHeadlineItem> Headlines)> FetchGdeltCountryDossierAsync(string query, CancellationToken ct)
+    {
+        var headlines = new List<CountryHeadlineItem>();
+        try
+        {
+            var url = $"https://api.gdeltproject.org/api/v2/doc/doc?query={Uri.EscapeDataString(query)}&mode=ArtList&maxrecords=35&timespan=24h&format=json";
+            using var resp = await PublicHttp.GetAsync(url, ct);
+            if (!resp.IsSuccessStatusCode) return (0, null, headlines);
+            var text = await resp.Content.ReadAsStringAsync(ct);
+            if (string.IsNullOrWhiteSpace(text) || !text.TrimStart().StartsWith('{')) return (0, null, headlines);
+
+            using var doc = JsonDocument.Parse(text);
+            if (!doc.RootElement.TryGetProperty("articles", out var arr) || arr.ValueKind != JsonValueKind.Array)
+                return (0, null, headlines);
+
+            int count = arr.GetArrayLength();
+            var tones = new List<double>();
+            var seenTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var art in arr.EnumerateArray())
+            {
+                string title = GetJsonStr(art, "title").Trim();
+                string domain = GetJsonStr(art, "domain").Trim();
+                string link = GetJsonStr(art, "url").Trim();
+                string seenDate = GetJsonStr(art, "seendate").Trim();
+                double? toneVal = null;
+
+                if (art.TryGetProperty("tone", out var toneEl))
+                {
+                    if (toneEl.ValueKind == JsonValueKind.Number)
+                        toneVal = toneEl.GetDouble();
+                    else if (toneEl.ValueKind == JsonValueKind.String &&
+                             double.TryParse(toneEl.GetString()?.Split(',')[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var tv))
+                        toneVal = tv;
+                }
+                if (toneVal.HasValue) tones.Add(toneVal.Value);
+
+                if (!string.IsNullOrWhiteSpace(title) && seenTitles.Add(title) && headlines.Count < 6)
+                {
+                    headlines.Add(new CountryHeadlineItem(
+                        title,
+                        string.IsNullOrWhiteSpace(domain) ? "GDELT" : domain,
+                        link,
+                        seenDate.Length >= 8 ? $"{seenDate[..4]}-{seenDate[4..6]}-{seenDate[6..8]}" : "",
+                        toneVal.HasValue ? Math.Round(toneVal.Value, 1) : null));
+                }
+            }
+
+            int estCount = count >= 35 ? 180 : count * 4;
+            double? avgTone = tones.Count > 0 ? tones.Average() : null;
+            return (estCount, avgTone, headlines);
+        }
+        catch
+        {
+            return (0, null, headlines);
+        }
+    }
+
+    private async Task<(double? Last, double? Change21dPct, double? AnnVolPct)> FetchInstrumentSnapshotAsync(string symbol, CancellationToken ct)
+    {
+        try
+        {
+            var bars = await _marketData.GetHistoricalDataAsync(symbol, 50);
+            if (bars == null || bars.Count < 2) return (null, null, null);
+            var closes = bars.OrderBy(b => b.Timestamp).Select(b => b.Close > 0 ? b.Close : b.Price).Where(p => p > 0).ToList();
+            if (closes.Count < 2) return (null, null, null);
+            double last = closes[^1];
+            if (closes.Count < 22)
+            {
+                double chg = ((last / closes[0]) - 1.0) * 100.0;
+                return (last, chg, null);
+            }
+            var rets = new List<double>();
+            for (int i = closes.Count - 21; i < closes.Count; i++)
+                rets.Add((closes[i] / closes[i - 1]) - 1.0);
+            double mean = rets.Average();
+            double vol = Math.Sqrt(rets.Average(r => (r - mean) * (r - mean))) * Math.Sqrt(252.0) * 100.0;
+            double chg21 = ((closes[^1] / closes[^22]) - 1.0) * 100.0;
+            return (last, chg21, vol);
+        }
+        catch
+        {
+            return (null, null, null);
+        }
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

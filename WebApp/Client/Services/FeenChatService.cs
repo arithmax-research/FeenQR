@@ -68,7 +68,7 @@ public class FeenChatService
 
         try
         {
-            var request = new { query = prompt.Trim() };
+            var request = new { message = prompt.Trim() };
             var response = await _http.PostAsJsonAsync("api/research/feen-chat", request);
 
             if (response.IsSuccessStatusCode)

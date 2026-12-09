@@ -1,0 +1,23 @@
+@inject SymbolLinkBus LinkBus
+
+<button type="button"
+        @onclick="CycleGroup"
+        title="Click to cycle symbol link group (A-G, None)"
+        style="display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 4px; border: 1px solid @Profile.ColorHex; background: rgba(255,255,255,0.04); color: @Profile.ColorHex; font-size: 11px; font-weight: 700; cursor: pointer;">
+    <span style="width: 7px; height: 7px; border-radius: 50%; background: @Profile.ColorHex; display: inline-block;"></span>
+    <span>@(Group == SymbolGroup.None ? "—" : Group.ToString())</span>
+</button>
+
+@code {
+    [Parameter] public SymbolGroup Group { get; set; } = SymbolGroup.A;
+    [Parameter] public EventCallback<SymbolGroup> GroupChanged { get; set; }
+
+    private SymbolGroupProfile Profile => LinkBus.GetProfile(Group);
+
+    private async Task CycleGroup()
+    {
+        var next = LinkBus.CycleNextEnabled(Group);
+        Group = next;
+        await GroupChanged.InvokeAsync(next);
+    }
+}

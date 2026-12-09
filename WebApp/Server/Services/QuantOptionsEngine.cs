@@ -1,5 +1,6 @@
 using System.Text.Json;
 using QuantResearchAgent.Services;
+using QuantResearchAgent.Services.Quant;
 
 namespace Server.Services;
 
@@ -56,6 +57,7 @@ public sealed class OptionsAnalyticsResult
     public double PutCallVolumeRatio { get; set; }
     public double AtmIvPct { get; set; }
     public double Skew25DeltaPct { get; set; }
+    public string DataSource { get; set; } = "YAHOO";
     public List<StrikeAnalyticsRow> Strikes { get; set; } = new();
     public List<OptionContractGreeks> TopContracts { get; set; } = new();
 }
@@ -103,60 +105,91 @@ public sealed class QuantOptionsEngine
 {
     private readonly YFinanceApiService _yahoo;
     private readonly ILogger<QuantOptionsEngine> _logger;
+    private readonly TreasuryYieldCurveService? _curveService;
 
-    public QuantOptionsEngine(YFinanceApiService yahoo, ILogger<QuantOptionsEngine> logger)
+    public QuantOptionsEngine(
+        YFinanceApiService yahoo,
+        ILogger<QuantOptionsEngine> logger,
+        TreasuryYieldCurveService? curveService = null)
     {
         _yahoo = yahoo;
         _logger = logger;
+        _curveService = curveService;
     }
 
     public async Task<OptionsAnalyticsResult> AnalyzeChainAsync(string symbol, long? expiration = null, CancellationToken ct = default)
     {
         var sym = (symbol ?? "NVDA").Trim().ToUpperInvariant();
-        using var doc = await _yahoo.FetchOptionsAsync(sym.Replace('.', '-'), expiration, ct);
-        if (doc == null)
-        {
-            throw new InvalidOperationException($"Could not fetch live options chain for {sym}.");
-        }
-
-        var root = doc.RootElement.GetProperty("optionChain").GetProperty("result");
-        if (root.GetArrayLength() == 0)
-        {
-            throw new InvalidOperationException($"No options chain returned for {sym}.");
-        }
-
-        var item = root[0];
+        string dataSource = "YAHOO";
         double spot = 0;
-        if (item.TryGetProperty("quote", out var quoteEl) && quoteEl.TryGetProperty("regularMarketPrice", out var priceEl) && priceEl.ValueKind == JsonValueKind.Number)
+        List<long> expirations;
+        long selExp;
+        DateTime expDt;
+        double dte;
+        double r;
+        List<OptionContractGreeks> calls;
+        List<OptionContractGreeks> puts;
+
+        var cboeChain = _curveService != null ? await _curveService.FetchCboeChainAsync(sym, expiration, ct) : null;
+        if (cboeChain != null && (cboeChain.Calls.Count > 0 || cboeChain.Puts.Count > 0))
         {
-            spot = priceEl.GetDouble();
+            dataSource = "CBOE_DELAYED";
+            spot = cboeChain.SpotPrice;
+            expirations = cboeChain.Expirations;
+            selExp = cboeChain.SelectedExpiration;
+            expDt = DateTimeOffset.FromUnixTimeSeconds(selExp).UtcDateTime;
+            dte = Math.Max(0.5, (expDt - DateTime.UtcNow).TotalDays);
+            double tYears = dte / 365.0;
+            r = await _curveService!.GetRiskFreeRateAsync(dte, ct);
+            calls = MapCboeContracts(cboeChain.Calls, "call", spot, tYears, r);
+            puts = MapCboeContracts(cboeChain.Puts, "put", spot, tYears, r);
         }
-
-        var expirations = new List<long>();
-        if (item.TryGetProperty("expirationDates", out var expArr))
+        else
         {
-            foreach (var e in expArr.EnumerateArray())
-                if (e.ValueKind == JsonValueKind.Number) expirations.Add(e.GetInt64());
+            using var doc = await _yahoo.FetchOptionsAsync(sym.Replace('.', '-'), expiration, ct);
+            if (doc == null)
+            {
+                throw new InvalidOperationException($"Could not fetch live options chain for {sym}.");
+            }
+
+            var root = doc.RootElement.GetProperty("optionChain").GetProperty("result");
+            if (root.GetArrayLength() == 0)
+            {
+                throw new InvalidOperationException($"No options chain returned for {sym}.");
+            }
+
+            var item = root[0];
+            if (item.TryGetProperty("quote", out var quoteEl) && quoteEl.TryGetProperty("regularMarketPrice", out var priceEl) && priceEl.ValueKind == JsonValueKind.Number)
+            {
+                spot = priceEl.GetDouble();
+            }
+
+            expirations = new List<long>();
+            if (item.TryGetProperty("expirationDates", out var expArr))
+            {
+                foreach (var e in expArr.EnumerateArray())
+                    if (e.ValueKind == JsonValueKind.Number) expirations.Add(e.GetInt64());
+            }
+
+            var optionsArr = item.GetProperty("options");
+            if (optionsArr.GetArrayLength() == 0)
+            {
+                throw new InvalidOperationException($"Empty options expiry data for {sym}.");
+            }
+
+            var chain = optionsArr[0];
+            selExp = chain.TryGetProperty("expirationDate", out var selEl) && selEl.ValueKind == JsonValueKind.Number
+                ? selEl.GetInt64()
+                : expirations.FirstOrDefault();
+
+            expDt = DateTimeOffset.FromUnixTimeSeconds(selExp).UtcDateTime;
+            dte = Math.Max(0.5, (expDt - DateTime.UtcNow).TotalDays);
+            double tYears = dte / 365.0;
+            r = _curveService != null ? await _curveService.GetRiskFreeRateAsync(dte, ct) : 0.0425;
+
+            calls = ParseContracts(chain, "calls", "call", spot, tYears, r);
+            puts = ParseContracts(chain, "puts", "put", spot, tYears, r);
         }
-
-        var optionsArr = item.GetProperty("options");
-        if (optionsArr.GetArrayLength() == 0)
-        {
-            throw new InvalidOperationException($"Empty options expiry data for {sym}.");
-        }
-
-        var chain = optionsArr[0];
-        long selExp = chain.TryGetProperty("expirationDate", out var selEl) && selEl.ValueKind == JsonValueKind.Number
-            ? selEl.GetInt64()
-            : (expirations.FirstOrDefault());
-
-        var expDt = DateTimeOffset.FromUnixTimeSeconds(selExp).UtcDateTime;
-        double dte = Math.Max(0.5, (expDt - DateTime.UtcNow).TotalDays);
-        double tYears = dte / 365.0;
-        const double r = 0.0425;
-
-        var calls = ParseContracts(chain, "calls", "call", spot, tYears, r);
-        var puts = ParseContracts(chain, "puts", "put", spot, tYears, r);
 
         if (spot <= 0)
         {
@@ -277,6 +310,7 @@ public sealed class QuantOptionsEngine
             PutCallVolumeRatio = totalCallVol > 0 ? Math.Round((double)totalPutVol / totalCallVol, 2) : 0,
             AtmIvPct = Math.Round(atmIv * 100.0, 2),
             Skew25DeltaPct = Math.Round(skew25, 2),
+            DataSource = dataSource,
             Strikes = nearRows,
             TopContracts = topContracts,
         };
@@ -424,6 +458,42 @@ public sealed class QuantOptionsEngine
                 new OptionsPayoffLeg { Type = "call", Action = "sell", Strike = atm + step, ImpliedVolatility = iv, Premium = Math.Round(BlackScholesPrice(true, spot, atm + step, t, r, iv), 2) },
             },
         };
+    }
+
+    private static List<OptionContractGreeks> MapCboeContracts(
+        IReadOnlyList<CboeContractRow> rows, string type, double spot, double t, double r)
+    {
+        bool isCall = type == "call";
+        var list = new List<OptionContractGreeks>(rows.Count);
+        foreach (var c in rows)
+        {
+            double iv = c.ImpliedVolatility is > 0.001 and <= 5.0 ? c.ImpliedVolatility : 0.35;
+            var g = spot > 0 ? BlackScholesGreeks(isCall, spot, c.Strike, t, r, iv) : default;
+            double gamma = c.Gamma > 0 ? c.Gamma : g.Gamma;
+            double delta = Math.Abs(c.Delta) > 0 ? c.Delta : g.Delta;
+            double theta = Math.Abs(c.Theta) > 0 ? c.Theta : g.Theta;
+            double vega = Math.Abs(c.Vega) > 0 ? c.Vega : g.Vega;
+            double gexSign = isCall ? 1.0 : -1.0;
+            double gexMillions = spot > 0 ? gexSign * gamma * c.OpenInterest * 100.0 * spot * spot * 0.01 / 1_000_000.0 : 0;
+
+            list.Add(new OptionContractGreeks(
+                c.ContractSymbol,
+                type,
+                c.Strike,
+                Math.Round(c.LastPrice, 2),
+                Math.Round(c.Bid, 2),
+                Math.Round(c.Ask, 2),
+                c.Volume,
+                c.OpenInterest,
+                Math.Round(iv, 4),
+                Math.Round(delta, 4),
+                Math.Round(gamma, 5),
+                Math.Round(theta, 4),
+                Math.Round(vega, 4),
+                Math.Round(g.Rho, 4),
+                Math.Round(gexMillions, 4)));
+        }
+        return list;
     }
 
     private static List<OptionContractGreeks> ParseContracts(JsonElement chain, string propName, string type, double spot, double t, double r)

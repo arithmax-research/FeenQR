@@ -1,0 +1,78 @@
+@implements IDisposable
+@inject PushpinCollection Pushpins
+@inject SymbolLinkBus LinkBus
+@inject TerminalShellState ShellState
+
+<div style="display: flex; align-items: center; gap: 6px; padding: 3px 12px; border-bottom: 1px solid var(--feen-border, rgba(242,242,242,0.12)); background: var(--feen-surface, #161b22); font-size: 11px; overflow-x: auto; scrollbar-width: none;">
+    <span style="color: var(--feen-muted, #8b949e); font-weight: 700; flex-shrink: 0;">PINS</span>
+
+    @if (Pushpins.Items.Count == 0)
+    {
+        <span style="color: var(--feen-muted, #8b949e); font-style: italic; flex-shrink: 0;">
+            Pin tickers here to broadcast across linked panels
+        </span>
+    }
+    else
+    {
+        @foreach (var item in Pushpins.Items)
+        {
+            var sym = item;
+            <span style="display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 3px; border: 1px solid var(--feen-border, rgba(242,242,242,0.18)); background: rgba(255,255,255,0.04); flex-shrink: 0;">
+                <button type="button" @onclick="@(() => Broadcast(sym))"
+                        title="Broadcast @sym.Symbol to active link group"
+                        style="background: transparent; border: none; color: var(--feen-text, #e6edf3); font-weight: 700; font-size: 11px; cursor: pointer; padding: 0;">
+                    @sym.Symbol
+                </button>
+                <button type="button" @onclick="@(() => Pushpins.Unpin(sym))"
+                        title="Unpin @sym.Symbol"
+                        style="background: transparent; border: none; color: var(--feen-muted, #8b949e); font-size: 11px; cursor: pointer; padding: 0; line-height: 1;">
+                    ×
+                </button>
+            </span>
+        }
+    }
+
+    <div style="margin-left: auto; display: flex; align-items: center; gap: 4px; flex-shrink: 0;">
+        <input @bind="_pinInput" @bind:event="oninput" @onkeydown="OnKeyDown"
+               placeholder="+ Pin (e.g. NVDA)"
+               style="width: 110px; padding: 1px 6px; font-size: 11px; border-radius: 3px; border: 1px solid var(--feen-border, rgba(242,242,242,0.18)); background: var(--feen-bg, #0d1117); color: var(--feen-text, #e6edf3);" />
+        <button type="button" @onclick="PinCurrentInput"
+                style="padding: 1px 6px; font-size: 11px; border-radius: 3px; border: 1px solid var(--feen-border, rgba(242,242,242,0.18)); background: transparent; color: var(--feen-text, #e6edf3); cursor: pointer;">
+            Pin
+        </button>
+    </div>
+</div>
+
+@code {
+    private string _pinInput = string.Empty;
+
+    protected override void OnInitialized()
+    {
+        Pushpins.OnChanged += HandleChange;
+    }
+
+    private void HandleChange() => InvokeAsync(StateHasChanged);
+
+    private void Broadcast(SymbolRef sym)
+    {
+        var grp = ShellState.ActiveGroup == SymbolGroup.None ? SymbolGroup.A : ShellState.ActiveGroup;
+        LinkBus.Publish(grp, sym, sourcePanelId: "pushpin-bar");
+    }
+
+    private void PinCurrentInput()
+    {
+        if (string.IsNullOrWhiteSpace(_pinInput)) return;
+        Pushpins.Pin(new SymbolRef(_pinInput.Trim().ToUpperInvariant()));
+        _pinInput = string.Empty;
+    }
+
+    private void OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") PinCurrentInput();
+    }
+
+    public void Dispose()
+    {
+        Pushpins.OnChanged -= HandleChange;
+    }
+}

@@ -35,23 +35,26 @@
 }
 
 html, body {
-    font-family: 'Bergoom', ui-monospace, monospace !important;
+    font-family: 'Bergoom', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     color: #e0e0e0;
-    --bs-body-font-family: 'Bergoom', ui-monospace, monospace;
-    --bs-font-sans-serif: 'Bergoom', ui-monospace, monospace;
-    --mud-default-font-family: 'Bergoom', ui-monospace, monospace;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: geometricPrecision;
+    --bs-body-font-family: 'Bergoom', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --bs-font-sans-serif: 'Bergoom', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --mud-default-font-family: 'Bergoom', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
 
-body,
-body * {
-    font-family: 'Bergoom', ui-monospace, monospace !important;
-}
-
+/* Preserve true monospace alignment for code/CLI blocks and icon fonts */
 code,
 pre,
 kbd,
 samp {
-    font-family: 'Bergoom', ui-monospace, monospace !important;
+    font-family: 'Google Sans Code', 'Inconsolata', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
+}
+
+.material-icons,
+.mud-icon-root {
+    font-family: 'Material Icons' !important;
 }
 
 .glass-panel {

@@ -1,0 +1,256 @@
+@page "/derivatives"
+@implements IAsyncDisposable
+@inject HttpClient Http
+@inject IJSRuntime JS
+@inject SymbolLinkBus LinkBus
+@inject NavigationManager Nav
+
+<PageTitle>FeenQR — Derivatives</PageTitle>
+
+<div style="padding: 12px 16px; color: var(--feen-text, #e6edf3);">
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--feen-border); border-radius: 6px; background: var(--feen-surface); margin-bottom: 10px;">
+        <span style="font-weight: 700; font-size: 13px; letter-spacing: 0.4px;">DERIVATIVES</span>
+        <GroupBadge @bind-Group="_linkGroup" />
+        <input @bind="_symbol" @bind:event="oninput" @onkeydown="OnKey" placeholder="Symbol"
+               style="width: 90px; padding: 3px 8px; font-size: 12px; font-weight: 700; border-radius: 4px; border: 1px solid var(--feen-border); background: var(--feen-bg); color: var(--feen-accent, #F59E0B);" />
+        <button type="button" @onclick="@(() => LoadAsync(null))" disabled="@_loading"
+                style="padding: 4px 14px; border-radius: 4px; border: none; background: var(--feen-accent, #2563eb); color: #000; font-size: 12px; font-weight: 700; cursor: pointer;">
+            @(_loading ? "LOADING..." : "REFRESH")
+        </button>
+        @if (_snap != null)
+        {
+            <span style="font-size: 13px; font-weight: 700;">@_snap.Symbol $@_snap.SpotPrice.ToString("N2")</span>
+        }
+        <div style="margin-left: auto; display: flex; gap: 8px; align-items: center;">
+            <a href="/surface-analytics?symbol=@_symbol" style="font-size: 11px; color: var(--feen-accent, #F59E0B); text-decoration: none; font-weight: 700;">3D Surface →</a>
+            @if (_snap != null)
+            {
+                <AddToReportButton BuildBlock="BuildReportBlock" />
+            }
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <div style="padding: 10px 12px; margin-bottom: 10px; border-radius: 5px; border: 1px solid var(--feen-status-err, #EF4444); color: var(--feen-status-err, #EF4444); font-size: 12px;">@_error</div>
+    }
+
+    @if (_snap == null)
+    {
+        <div style="padding: 24px; border: 1px dashed var(--feen-border); border-radius: 6px; color: var(--feen-muted); font-size: 12px;">@(_loading ? "Loading options chain…" : "No chain loaded.")</div>
+    }
+    else
+    {
+        <div style="padding: 4px 10px; margin-bottom: 8px; border-radius: 4px; border: 1px solid rgba(59,130,246,0.55); background: rgba(13,43,78,0.55); color: #93c5fd; font-size: 11px; font-weight: 600; text-align: center;">@_snap.ProvenanceBanner</div>
+
+        <!-- KPI strip -->
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 6px; margin-bottom: 8px;">
+            @Kpi("ATM IV", $"{_snap.AtmIvPct:0.00}%", "at forward")
+            @Kpi("25Δ Risk Reversal", $"{_snap.RiskReversal25DeltaPp:+0.00;-0.00} pp", "call − put vol")
+            @Kpi("25Δ Butterfly", $"{_snap.Butterfly25DeltaPp:+0.00;-0.00} pp", "wings − ATM")
+            @Kpi("Expected Move", $"± {_snap.ExpectedMove:0.00}", "ATM straddle")
+            @Kpi("1σ Move", $"± {_snap.OneSigmaMove:0.00}", "spot × IV × √T")
+            @Kpi("SVI Fit RMSE", $"{_snap.SviFit.RmsePct:0.00} pp", $"{_snap.SviFit.QuoteCount} quotes")
+            @Kpi("Max Pain", $"${_snap.MaxPain:N2}", $"Zero Γ ${_snap.ZeroGamma:N2}")
+            @Kpi("Net GEX", $"{_snap.TotalNetGexMillions:0.00} M", $"P/C OI {_snap.PutCallOiRatio:0.00}")
+        </div>
+
+        <div style="display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 10px; align-items: start;">
+            <!-- Expiries -->
+            <div style="border: 1px solid var(--feen-border); border-radius: 6px; background: var(--feen-surface); overflow: hidden;">
+                <div style="padding: 6px 10px; font-size: 10px; font-weight: 700; color: var(--feen-muted); border-bottom: 1px solid var(--feen-border);">EXPIRIES</div>
+                <div style="max-height: 620px; overflow: auto;">
+                    @foreach (var e in _snap.Expiries)
+                    {
+                        var ex = e;
+                        bool active = ex.Unix == _snap.SelectedExpiration;
+                        <div @onclick="@(() => LoadAsync(ex.Unix))"
+                             style="padding: 5px 10px; font-size: 12px; cursor: pointer; display: flex; justify-content: space-between; border-bottom: 1px solid rgba(255,255,255,0.04); font-weight: @(active ? "700" : "400"); color: @(active ? "#000" : "var(--feen-text)"); background: @(active ? "var(--feen-accent, #F59E0B)" : "transparent");">
+                            <span>@ex.Date</span><span>@(ex.Dte)d</span>
+                        </div>
+                    }
+                </div>
+            </div>
+
+            <div style="min-width: 0; display: flex; flex-direction: column; gap: 10px;">
+                <!-- Chain -->
+                <div style="border: 1px solid var(--feen-border); border-radius: 6px; background: var(--feen-surface); overflow: hidden;">
+                    <div style="padding: 6px 10px; font-size: 10px; font-weight: 700; color: var(--feen-muted); border-bottom: 1px solid var(--feen-border); display: flex; justify-content: space-between;">
+                        <span>OPTION CHAIN · CALLS | STRIKE | PUTS</span>
+                        <span>@_snap.SelectedExpiryDate (@(_snap.SelectedDte)D)</span>
+                    </div>
+                    <div style="overflow: auto; max-height: 380px;">
+                        <table style="width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; text-align: right;">
+                            <thead style="position: sticky; top: 0; background: var(--feen-surface); color: var(--feen-muted);">
+                                <tr>
+                                    <th style="padding: 4px 6px;">C OI</th><th>C IV</th><th>C Δ</th><th>C BID</th><th>C ASK</th>
+                                    <th style="color: var(--feen-accent, #F59E0B);">STRIKE</th>
+                                    <th>P BID</th><th>P ASK</th><th>P Δ</th><th>P IV</th><th style="padding-right: 6px;">P OI</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var r in _snap.Rows)
+                                {
+                                    bool atm = Math.Abs(r.Strike - _snap.SpotPrice) < _snap.SpotPrice * 0.008;
+                                    <tr style="border-top: 1px solid rgba(255,255,255,0.05); background: @(atm ? "rgba(245,158,11,0.14)" : "transparent");">
+                                        <td style="padding: 3px 6px;">@r.CallOi.ToString("N0")</td>
+                                        <td>@r.CallIvPct.ToString("0.0")%</td>
+                                        <td>@r.CallDelta.ToString("0.00")</td>
+                                        <td>@r.CallBid.ToString("N2")</td>
+                                        <td>@r.CallAsk.ToString("N2")</td>
+                                        <td style="font-weight: 700; color: var(--feen-accent, #F59E0B);">@r.Strike.ToString("N2")</td>
+                                        <td>@r.PutBid.ToString("N2")</td>
+                                        <td>@r.PutAsk.ToString("N2")</td>
+                                        <td>@r.PutDelta.ToString("0.00")</td>
+                                        <td>@r.PutIvPct.ToString("0.0")%</td>
+                                        <td style="padding-right: 6px;">@r.PutOi.ToString("N0")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Smile -->
+                <div style="border: 1px solid var(--feen-border); border-radius: 6px; background: var(--feen-surface); padding-bottom: 4px;">
+                    <div style="padding: 6px 10px; font-size: 10px; font-weight: 700; color: var(--feen-muted); border-bottom: 1px solid var(--feen-border); display: flex; justify-content: space-between;">
+                        <span>IMPLIED VOLATILITY SMILE &amp; SVI FIT</span>
+                        <span>a=@_snap.SviFit.A.ToString("0.0000") b=@_snap.SviFit.B.ToString("0.0000") ρ=@_snap.SviFit.Rho.ToString("0.000") m=@_snap.SviFit.M.ToString("0.000") σ=@_snap.SviFit.Sigma.ToString("0.000")</span>
+                    </div>
+                    <canvas id="deriv-smile" style="width: 100%; height: 220px; display: block;"></canvas>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private SymbolGroup _linkGroup = SymbolGroup.A;
+    private string _symbol = "SPY";
+    private bool _loading;
+    private string? _error;
+    private ChainDto? _snap;
+    private bool _needsDraw;
+
+    private RenderFragment Kpi(string label, string value, string sub) => @<div style="padding: 5px 9px; border: 1px solid var(--feen-border); border-radius: 4px; background: var(--feen-surface);">
+        <div style="font-size: 10px; color: var(--feen-muted); text-transform: uppercase;">@label</div>
+        <div style="font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums;">@value</div>
+        <div style="font-size: 10px; color: var(--feen-muted);">@sub</div>
+    </div>;
+
+    protected override async Task OnInitializedAsync()
+    {
+        LinkBus.OnGroupSlotChanged += OnLinkedSymbolChanged;
+        var existing = LinkBus.Get(_linkGroup);
+        if (existing != null) _symbol = existing.Symbol;
+        var qs = System.Web.HttpUtility.ParseQueryString(new Uri(Nav.Uri).Query);
+        if (!string.IsNullOrWhiteSpace(qs["symbol"])) _symbol = qs["symbol"]!.ToUpperInvariant();
+        await LoadAsync(null);
+    }
+
+    private void OnLinkedSymbolChanged(SymbolGroup grp, string slot, SymbolRef sym, string? src)
+    {
+        if (grp == _linkGroup && slot == SymbolLinkBus.PrimarySlot && src != "derivatives")
+        {
+            _symbol = sym.Symbol;
+            InvokeAsync(() => LoadAsync(null));
+        }
+    }
+
+    private async Task OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await LoadAsync(null);
+    }
+
+    private async Task LoadAsync(long? expiration)
+    {
+        _loading = true;
+        _error = null;
+        StateHasChanged();
+        try
+        {
+            _symbol = (_symbol ?? "SPY").Trim().ToUpperInvariant();
+            LinkBus.Publish(_linkGroup, new SymbolRef(_symbol), sourcePanelId: "derivatives");
+            var url = $"api/surfaces/deriv-chain?symbol={Uri.EscapeDataString(_symbol)}" + (expiration.HasValue ? $"&expiration={expiration}" : "");
+            _snap = await Http.GetFromJsonAsync<ChainDto>(url);
+            _needsDraw = true;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_needsDraw || _snap == null) return;
+        _needsDraw = false;
+        try { await JS.InvokeVoidAsync("feenqrSurfaces.drawSmile", "deriv-smile", _snap.SmileCurve, _snap.SpotPrice); } catch { }
+    }
+
+    private ReportBlock BuildReportBlock()
+    {
+        var s = _snap!;
+        return new ReportBlock(
+            Id: string.Empty,
+            SourcePanel: "Derivatives",
+            Title: $"Options Chain & SVI Fit: {s.Symbol} ({s.SelectedExpiryDate})",
+            InputEcho: s.ProvenanceBanner,
+            Metrics: new Dictionary<string, string>
+            {
+                ["Spot"] = $"${s.SpotPrice:N2}",
+                ["ATM IV"] = $"{s.AtmIvPct:0.00}%",
+                ["25Δ Risk Reversal"] = $"{s.RiskReversal25DeltaPp:+0.00;-0.00} pp",
+                ["Expected Move"] = $"±${s.ExpectedMove:N2}",
+                ["Max Pain"] = $"${s.MaxPain:N2}",
+                ["Zero Gamma"] = $"${s.ZeroGamma:N2}",
+                ["Net GEX"] = $"{s.TotalNetGexMillions:0.00} M",
+                ["SVI RMSE"] = $"{s.SviFit.RmsePct:0.00} pp",
+            });
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        LinkBus.OnGroupSlotChanged -= OnLinkedSymbolChanged;
+        return ValueTask.CompletedTask;
+    }
+
+    public sealed class ExpiryDto { public long Unix { get; set; } public string Date { get; set; } = ""; public int Dte { get; set; } }
+    public sealed class SviDto { public double A { get; set; } public double B { get; set; } public double Rho { get; set; } public double M { get; set; } public double Sigma { get; set; } public double RmsePct { get; set; } public int QuoteCount { get; set; } }
+    public sealed class RowDto
+    {
+        public double Strike { get; set; }
+        public long CallOi { get; set; } public long CallVol { get; set; }
+        public double CallIvPct { get; set; } public double CallDelta { get; set; } public double CallBid { get; set; } public double CallAsk { get; set; }
+        public double PutBid { get; set; } public double PutAsk { get; set; } public double PutDelta { get; set; } public double PutIvPct { get; set; }
+        public long PutVol { get; set; } public long PutOi { get; set; }
+    }
+    public sealed class SmileDto { public double Strike { get; set; } public double MarketIvPct { get; set; } public double SviIvPct { get; set; } }
+    public sealed class ChainDto
+    {
+        public string Symbol { get; set; } = "";
+        public double SpotPrice { get; set; }
+        public string ProvenanceBanner { get; set; } = "";
+        public List<ExpiryDto> Expiries { get; set; } = new();
+        public long SelectedExpiration { get; set; }
+        public string SelectedExpiryDate { get; set; } = "";
+        public int SelectedDte { get; set; }
+        public double AtmIvPct { get; set; }
+        public double RiskReversal25DeltaPp { get; set; }
+        public double Butterfly25DeltaPp { get; set; }
+        public double ExpectedMove { get; set; }
+        public double OneSigmaMove { get; set; }
+        public double MaxPain { get; set; }
+        public double ZeroGamma { get; set; }
+        public double TotalNetGexMillions { get; set; }
+        public double PutCallOiRatio { get; set; }
+        public SviDto SviFit { get; set; } = new();
+        public List<RowDto> Rows { get; set; } = new();
+        public List<SmileDto> SmileCurve { get; set; } = new();
+    }
+}

@@ -1,0 +1,322 @@
+@page "/surface-analytics"
+@implements IAsyncDisposable
+@inject HttpClient Http
+@inject IJSRuntime JS
+@inject SymbolLinkBus LinkBus
+@inject NavigationManager Nav
+
+<PageTitle>FeenQR — Surface Analytics</PageTitle>
+
+<div style="padding: 12px 16px; color: var(--feen-text, #e6edf3);">
+    <!-- Command bar -->
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--feen-border); border-radius: 6px; background: var(--feen-surface); margin-bottom: 10px;">
+        <span style="font-weight: 700; font-size: 13px; letter-spacing: 0.4px;">SURFACE ANALYTICS</span>
+        <GroupBadge @bind-Group="_linkGroup" />
+
+        @if (_category == "equity_deriv")
+        {
+            <input @bind="_symbol" @bind:event="oninput" placeholder="Symbol"
+                   style="width: 90px; padding: 3px 8px; font-size: 12px; font-weight: 700; border-radius: 4px; border: 1px solid var(--feen-border); background: var(--feen-bg); color: var(--feen-accent, #F59E0B);" />
+            <label style="font-size: 11px; color: var(--feen-muted);">
+                Strike ±%
+                <input type="number" min="5" max="50" step="5" @bind="_strikeWindowPct"
+                       style="width: 56px; padding: 2px 5px; font-size: 11px; border-radius: 3px; border: 1px solid var(--feen-border); background: var(--feen-bg); color: var(--feen-text);" />
+            </label>
+            <label style="font-size: 11px; color: var(--feen-muted);">
+                DTE
+                <input type="number" min="1" max="365" @bind="_dteMin"
+                       style="width: 52px; padding: 2px 5px; font-size: 11px; border-radius: 3px; border: 1px solid var(--feen-border); background: var(--feen-bg); color: var(--feen-text);" />
+                –
+                <input type="number" min="8" max="730" @bind="_dteMax"
+                       style="width: 56px; padding: 2px 5px; font-size: 11px; border-radius: 3px; border: 1px solid var(--feen-border); background: var(--feen-bg); color: var(--feen-text);" />
+            </label>
+        }
+
+        <button type="button" @onclick="ComputeAsync" disabled="@_loading"
+                style="padding: 4px 14px; border-radius: 4px; border: none; background: var(--feen-accent, #2563eb); color: #000; font-size: 12px; font-weight: 700; cursor: pointer;">
+            @(_loading ? "COMPUTING..." : "COMPUTE")
+        </button>
+
+        @foreach (var v in new[] { "3D", "SLICES", "GRID" })
+        {
+            var view = v;
+            bool active = _viewMode == view;
+            <button type="button" @onclick="@(() => SetView(view))"
+                    style="padding: 3px 9px; font-size: 11px; font-weight: 700; border-radius: 4px; cursor: pointer; color: var(--feen-text); border: 1px solid @(active ? "var(--feen-accent, #3B82F6)" : "var(--feen-border)"); background: @(active ? "rgba(245,158,11,0.18)" : "transparent");">
+                @view
+            </button>
+        }
+
+        <div style="margin-left: auto; display: flex; gap: 8px; align-items: center;">
+            <a href="/derivatives?symbol=@_symbol" style="font-size: 11px; color: var(--feen-accent, #F59E0B); text-decoration: none; font-weight: 700;">Derivatives Chain →</a>
+            @if (_result != null)
+            {
+                <AddToReportButton BuildBlock="BuildReportBlock" />
+            }
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <div style="padding: 10px 12px; margin-bottom: 10px; border-radius: 5px; border: 1px solid var(--feen-status-err, #EF4444); color: var(--feen-status-err, #EF4444); font-size: 12px;">@_error</div>
+    }
+
+    <!-- Category tabs -->
+    <div style="display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px;">
+        @foreach (var cat in _catalog)
+        {
+            var c = cat;
+            bool active = _category == c.Id;
+            <button type="button" @onclick="@(() => SelectCategory(c))"
+                    style="padding: 4px 12px; font-size: 11px; font-weight: 700; letter-spacing: 0.3px; border-radius: 4px; cursor: pointer; color: @(active ? "#000" : "var(--feen-text)"); border: 1px solid @(active ? "var(--feen-accent, #F59E0B)" : "var(--feen-border)"); background: @(active ? "var(--feen-accent, #F59E0B)" : "transparent");">
+                @c.Label
+            </button>
+        }
+    </div>
+
+    <div style="display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 10px; align-items: start;">
+        <!-- Surface picker rail -->
+        <div style="border: 1px solid var(--feen-border); border-radius: 6px; background: var(--feen-surface); overflow: hidden;">
+            <div style="padding: 6px 10px; font-size: 10px; font-weight: 700; color: var(--feen-muted); border-bottom: 1px solid var(--feen-border);">SURFACES</div>
+            @foreach (var s in CurrentSurfaces)
+            {
+                var sf = s;
+                bool active = _surface == sf.Id;
+                <div @onclick="@(() => SelectSurface(sf))"
+                     style="padding: 7px 10px; font-size: 12px; cursor: pointer; border-bottom: 1px solid rgba(255,255,255,0.04); font-weight: @(active ? "700" : "400"); color: @(active ? "#000" : "var(--feen-text)"); background: @(active ? "var(--feen-accent, #F59E0B)" : "transparent");">
+                    @sf.Label
+                    <div style="font-size: 10px; opacity: 0.7;">@sf.ZLabel · @sf.XLabel × @sf.YLabel</div>
+                </div>
+            }
+        </div>
+
+        <!-- Result stage -->
+        <div style="min-width: 0;">
+            @if (_result == null)
+            {
+                <div style="padding: 24px; border: 1px dashed var(--feen-border); border-radius: 6px; color: var(--feen-muted); font-size: 12px;">
+                    @(_loading ? "Building surface…" : "Pick a surface and click COMPUTE.")
+                </div>
+            }
+            else
+            {
+                <div style="padding: 4px 10px; margin-bottom: 8px; border-radius: 4px; border: 1px solid rgba(59,130,246,0.55); background: rgba(13,43,78,0.55); color: #93c5fd; font-size: 11px; font-weight: 600; text-align: center;">
+                    @_result.ProvenanceBanner
+                </div>
+
+                @if (_result.SummaryMetrics.Count > 0)
+                {
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 6px; margin-bottom: 8px;">
+                        @foreach (var kv in _result.SummaryMetrics)
+                        {
+                            <div style="padding: 5px 9px; border: 1px solid var(--feen-border); border-radius: 4px; background: var(--feen-surface);">
+                                <div style="font-size: 10px; color: var(--feen-muted); text-transform: uppercase;">@kv.Key</div>
+                                <div style="font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums;">@kv.Value</div>
+                            </div>
+                        }
+                    </div>
+                }
+
+                <div style="border: 1px solid var(--feen-border); border-radius: 6px; background: var(--feen-surface); padding: 4px;">
+                    @if (_viewMode == "GRID")
+                    {
+                        <div style="overflow: auto; max-height: 520px;">
+                            <table style="width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums;">
+                                <thead>
+                                    <tr style="color: var(--feen-muted); text-align: right;">
+                                        <th style="padding: 4px 6px; text-align: left;">@_result.YLabel \ @_result.XLabel</th>
+                                        @foreach (var xl in _result.XLabels) { <th style="padding: 4px 6px;">@xl</th> }
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @for (int r = 0; r < _result.ZMatrix.Count; r++)
+                                    {
+                                        <tr style="border-top: 1px solid rgba(255,255,255,0.05); text-align: right;">
+                                            <td style="padding: 3px 6px; text-align: left; color: var(--feen-accent, #F59E0B); font-weight: 700;">@_result.YLabels[r]</td>
+                                            @foreach (var z in _result.ZMatrix[r])
+                                            {
+                                                <td style="padding: 3px 6px;">@z.ToString("0.00")</td>
+                                            }
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                    else if (_viewMode == "SLICES")
+                    {
+                        <canvas id="surf-slices" style="width: 100%; height: 420px; display: block;"></canvas>
+                    }
+                    else
+                    {
+                        <canvas id="surf-3d" style="width: 100%; height: 500px; display: block; cursor: grab;"></canvas>
+                        <div style="font-size: 10px; color: var(--feen-muted); padding: 2px 8px;">Drag to rotate · wheel to zoom · double-click to reset</div>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private SymbolGroup _linkGroup = SymbolGroup.A;
+    private List<CategoryDto> _catalog = new();
+    private string _category = "equity_deriv";
+    private string _surface = "vol_surface";
+    private string _symbol = "SPY";
+    private double _strikeWindowPct = 20;
+    private int _dteMin = 7;
+    private int _dteMax = 365;
+    private string _viewMode = "3D";
+    private bool _loading;
+    private string? _error;
+    private SurfaceDto? _result;
+    private bool _needsDraw;
+    private bool _disposed;
+
+    private IEnumerable<SurfaceSpecDto> CurrentSurfaces =>
+        _catalog.FirstOrDefault(c => c.Id == _category)?.Surfaces ?? new List<SurfaceSpecDto>();
+
+    protected override async Task OnInitializedAsync()
+    {
+        LinkBus.OnGroupSlotChanged += OnLinkedSymbolChanged;
+        var existing = LinkBus.Get(_linkGroup);
+        if (existing != null) _symbol = existing.Symbol;
+
+        var query = new Uri(Nav.Uri).Query;
+        var qs = System.Web.HttpUtility.ParseQueryString(query);
+        if (!string.IsNullOrWhiteSpace(qs["symbol"])) _symbol = qs["symbol"]!.ToUpperInvariant();
+
+        try
+        {
+            _catalog = await Http.GetFromJsonAsync<List<CategoryDto>>("api/surfaces/catalog") ?? new();
+        }
+        catch (Exception ex)
+        {
+            _error = $"Catalog load failed: {ex.Message}";
+        }
+        await ComputeAsync();
+    }
+
+    private void OnLinkedSymbolChanged(SymbolGroup grp, string slot, SymbolRef sym, string? src)
+    {
+        if (grp == _linkGroup && slot == SymbolLinkBus.PrimarySlot && src != "surface-analytics")
+        {
+            _symbol = sym.Symbol;
+            InvokeAsync(async () => { if (_category == "equity_deriv") await ComputeAsync(); });
+        }
+    }
+
+    private async Task SelectCategory(CategoryDto c)
+    {
+        _category = c.Id;
+        _surface = c.Surfaces.FirstOrDefault()?.Id ?? _surface;
+        await ComputeAsync();
+    }
+
+    private async Task SelectSurface(SurfaceSpecDto s)
+    {
+        _surface = s.Id;
+        await ComputeAsync();
+    }
+
+    private void SetView(string v)
+    {
+        _viewMode = v;
+        _needsDraw = true;
+    }
+
+    private async Task ComputeAsync()
+    {
+        _loading = true;
+        _error = null;
+        StateHasChanged();
+        try
+        {
+            _symbol = (_symbol ?? "SPY").Trim().ToUpperInvariant();
+            if (_category == "equity_deriv")
+                LinkBus.Publish(_linkGroup, new SymbolRef(_symbol), sourcePanelId: "surface-analytics");
+
+            var resp = await Http.PostAsJsonAsync("api/surfaces/compute", new
+            {
+                category = _category,
+                surface = _surface,
+                symbol = _symbol,
+                strikeWindowPct = _strikeWindowPct,
+                dteMin = _dteMin,
+                dteMax = _dteMax,
+            });
+            resp.EnsureSuccessStatusCode();
+            _result = await resp.Content.ReadFromJsonAsync<SurfaceDto>();
+            _needsDraw = true;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_needsDraw || _result == null || _disposed) return;
+        _needsDraw = false;
+        try
+        {
+            if (_viewMode == "3D") await JS.InvokeVoidAsync("feenqrSurfaces.draw3d", "surf-3d", _result);
+            else if (_viewMode == "SLICES") await JS.InvokeVoidAsync("feenqrSurfaces.drawSlices", "surf-slices", _result);
+        }
+        catch { }
+    }
+
+    private ReportBlock BuildReportBlock()
+    {
+        var r = _result!;
+        var metrics = new Dictionary<string, string>(r.SummaryMetrics)
+        {
+            ["Z range"] = $"{r.ZMin:0.00} – {r.ZMax:0.00} {r.ZUnit}",
+            ["Source"] = r.DataSource,
+        };
+        return new ReportBlock(
+            Id: string.Empty,
+            SourcePanel: "SurfaceAnalytics",
+            Title: $"Surface: {r.ZLabel} · {r.Symbol}",
+            InputEcho: r.ProvenanceBanner,
+            Metrics: metrics);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        LinkBus.OnGroupSlotChanged -= OnLinkedSymbolChanged;
+        try { await JS.InvokeVoidAsync("feenqrSurfaces.dispose", "surf-3d"); } catch { }
+    }
+
+    public sealed class CategoryDto { public string Id { get; set; } = ""; public string Label { get; set; } = ""; public List<SurfaceSpecDto> Surfaces { get; set; } = new(); }
+    public sealed class SurfaceSpecDto { public string Id { get; set; } = ""; public string Label { get; set; } = ""; public string ZLabel { get; set; } = ""; public string ZUnit { get; set; } = ""; public string XLabel { get; set; } = ""; public string YLabel { get; set; } = ""; }
+    public sealed class SurfaceDto
+    {
+        public string Category { get; set; } = "";
+        public string Surface { get; set; } = "";
+        public string Symbol { get; set; } = "";
+        public double SpotPrice { get; set; }
+        public string XLabel { get; set; } = "";
+        public string YLabel { get; set; } = "";
+        public string ZLabel { get; set; } = "";
+        public string ZUnit { get; set; } = "";
+        public List<string> XLabels { get; set; } = new();
+        public List<string> YLabels { get; set; } = new();
+        public List<double> XValues { get; set; } = new();
+        public List<double> YValues { get; set; } = new();
+        public List<List<double>> ZMatrix { get; set; } = new();
+        public double ZMin { get; set; }
+        public double ZMax { get; set; }
+        public string ProvenanceBanner { get; set; } = "";
+        public string DataSource { get; set; } = "";
+        public Dictionary<string, string> SummaryMetrics { get; set; } = new();
+    }
+}

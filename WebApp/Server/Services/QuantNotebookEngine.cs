@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using QuantResearchAgent.Services.Python;
 
 namespace Server.Services;
 
@@ -88,12 +89,17 @@ public sealed class QuantNotebookEngine
     };
 
     private readonly QuantBacktestEngine _backtestEngine;
+    private readonly PythonExecutionPool _pythonPool;
     private readonly ILogger<QuantNotebookEngine> _logger;
 
-    public QuantNotebookEngine(QuantBacktestEngine backtestEngine, ILogger<QuantNotebookEngine> logger)
+    public QuantNotebookEngine(
+        QuantBacktestEngine backtestEngine,
+        ILogger<QuantNotebookEngine> logger,
+        PythonExecutionPool? pythonPool = null)
     {
         _backtestEngine = backtestEngine;
         _logger = logger;
+        _pythonPool = pythonPool ?? new PythonExecutionPool();
     }
 
     public async Task<NotebookRunResult> RunAsync(NotebookRunRequest req, CancellationToken ct = default)
@@ -169,61 +175,23 @@ public sealed class QuantNotebookEngine
             await File.WriteAllTextAsync(userCodePath, req.Code, utf8NoBom, ct);
             await File.WriteAllTextAsync(harnessPath, BuildPythonHarness(), utf8NoBom, ct);
 
-            var pythonExe = ResolvePythonExecutable();
-            var psi = new ProcessStartInfo
-            {
-                FileName = pythonExe,
-                WorkingDirectory = workDir,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-            psi.ArgumentList.Add("-I");
-            psi.ArgumentList.Add("-B");
-            psi.ArgumentList.Add(harnessPath);
-            psi.ArgumentList.Add(dataPath);
-            psi.ArgumentList.Add(userCodePath);
-            psi.ArgumentList.Add(outputPath);
-
-            using var proc = new Process { StartInfo = psi };
-            var stdoutSb = new StringBuilder();
-            var stderrSb = new StringBuilder();
-
-            proc.OutputDataReceived += (_, e) =>
-            {
-                if (e.Data != null && stdoutSb.Length < MaxOutputChars)
-                    stdoutSb.AppendLine(e.Data);
-            };
-            proc.ErrorDataReceived += (_, e) =>
-            {
-                if (e.Data != null && stderrSb.Length < MaxOutputChars)
-                    stderrSb.AppendLine(e.Data);
-            };
-
-            proc.Start();
-            proc.BeginOutputReadLine();
-            proc.BeginErrorReadLine();
-
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSec));
-
-            bool timedOut = false;
-            try
-            {
-                await proc.WaitForExitAsync(timeoutCts.Token);
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
-                timedOut = true;
-                try { proc.Kill(entireProcessTree: true); } catch { }
-            }
+            var runResult = await _pythonPool.RunAsync(
+                new[] { harnessPath, dataPath, userCodePath, outputPath },
+                new PythonRunOptions
+                {
+                    WorkingDirectory = workDir,
+                    Timeout = TimeSpan.FromSeconds(timeoutSec),
+                    MaxOutputBytes = MaxOutputChars,
+                    IsolatedMode = true,
+                    CredentialAllowlist = Array.Empty<string>(),
+                },
+                ct);
 
             sw.Stop();
             result.ElapsedMs = sw.ElapsedMilliseconds;
-            result.Stdout = Truncate(stdoutSb.ToString().TrimEnd(), MaxOutputChars);
+            result.Stdout = Truncate(runResult.Stdout, MaxOutputChars);
 
-            if (timedOut)
+            if (runResult.TimedOut)
             {
                 result.Success = false;
                 result.Stderr = $"Execution timed out after {timeoutSec}s. Reduce loop iterations or simplify the script.";
@@ -236,7 +204,7 @@ public sealed class QuantNotebookEngine
                 var parsed = JsonSerializer.Deserialize<HarnessPayload>(rawOut, JsonOpts);
                 if (parsed != null)
                 {
-                    result.Success = parsed.Success && proc.ExitCode == 0;
+                    result.Success = parsed.Success && runResult.ExitCode == 0;
                     result.Kpis = parsed.Kpis ?? new();
                     result.Tables = parsed.Tables ?? new();
                     result.Charts = parsed.Charts ?? new();
@@ -248,7 +216,7 @@ public sealed class QuantNotebookEngine
                 }
             }
 
-            var procErr = Truncate(stderrSb.ToString().TrimEnd(), MaxOutputChars);
+            var procErr = Truncate(runResult.Stderr, MaxOutputChars);
             if (!string.IsNullOrWhiteSpace(procErr))
             {
                 result.Stderr = string.IsNullOrWhiteSpace(result.Stderr)
@@ -256,7 +224,7 @@ public sealed class QuantNotebookEngine
                     : $"{result.Stderr}\n{procErr}";
             }
 
-            if (proc.ExitCode != 0)
+            if (runResult.ExitCode != 0)
             {
                 result.Success = false;
             }
@@ -314,12 +282,6 @@ public sealed class QuantNotebookEngine
         "5y" => "5y",
         _ => "2y",
     };
-
-    private static string ResolvePythonExecutable()
-    {
-        if (File.Exists("/usr/bin/python3")) return "/usr/bin/python3";
-        return "python3";
-    }
 
     private static string Truncate(string s, int maxLen) =>
         s.Length <= maxLen ? s : s[..maxLen] + "\n... [output truncated]";

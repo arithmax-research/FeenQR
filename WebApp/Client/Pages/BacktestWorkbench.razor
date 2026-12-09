@@ -1,0 +1,446 @@
+@page "/backtest-workbench"
+@implements IDisposable
+@inject HttpClient Http
+@inject SymbolLinkBus LinkBus
+
+<PageTitle>FeenQR — Backtesting Workbench</PageTitle>
+
+<div style="padding: 12px 16px; color: var(--feen-text, #e6edf3);">
+    <!-- Command Bar -->
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--feen-border, rgba(242,242,242,0.14)); border-radius: 6px; background: var(--feen-surface, #161b22); margin-bottom: 10px;">
+        <span style="font-weight: 700; font-size: 13px; letter-spacing: 0.4px;">BACKTEST WORKBENCH</span>
+        <GroupBadge @bind-Group="_linkGroup" />
+
+        <input @bind="_symbol" placeholder="Symbol"
+               style="width: 90px; padding: 3px 8px; font-size: 12px; font-weight: 700; border-radius: 4px; border: 1px solid var(--feen-border, rgba(242,242,242,0.2)); background: var(--feen-bg, #0d1117); color: #F59E0B;" />
+
+        <select @bind="_strategy"
+                style="padding: 3px 8px; font-size: 12px; border-radius: 4px; border: 1px solid var(--feen-border, rgba(242,242,242,0.2)); background: var(--feen-bg, #0d1117); color: var(--feen-text, #e6edf3);">
+            <option value="sma_crossover">SMA Crossover</option>
+            <option value="ema_crossover">EMA Crossover</option>
+            <option value="rsi_mean_reversion">RSI Mean Reversion</option>
+            <option value="bollinger_breakout">Bollinger Breakout</option>
+            <option value="macd_momentum">MACD Momentum</option>
+            <option value="buy_and_hold">Buy &amp; Hold</option>
+        </select>
+
+        @foreach (var rng in new[] { "6mo", "1y", "2y", "5y", "10y" })
+        {
+            var r = rng;
+            bool active = _range == r;
+            <button type="button" @onclick="@(() => _range = r)"
+                    style="padding: 3px 8px; font-size: 11px; font-weight: 700; border-radius: 4px; border: 1px solid @(active ? "#3B82F6" : "var(--feen-border, rgba(242,242,242,0.18))"); background: @(active ? "rgba(59,130,246,0.22)" : "transparent"); color: var(--feen-text, #e6edf3); cursor: pointer;">
+                @r.ToUpperInvariant()
+            </button>
+        }
+
+        <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--feen-muted, #8b949e);">
+            <input type="checkbox" @bind="_allowShort" /> Short
+        </label>
+
+        <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--feen-muted, #8b949e);">
+            Trail%:
+            <input type="number" step="0.5" min="0" max="50" @bind="_trailingStopPct"
+                   style="width: 56px; padding: 2px 5px; font-size: 11px; border-radius: 3px; border: 1px solid var(--feen-border, rgba(242,242,242,0.2)); background: var(--feen-bg, #0d1117); color: var(--feen-text, #e6edf3);" />
+        </label>
+
+        <button type="button" @onclick="RunBacktestAsync" disabled="@_running"
+                style="padding: 4px 14px; border-radius: 4px; border: none; background: #2563eb; color: #fff; font-size: 12px; font-weight: 700; cursor: pointer;">
+            @(_running ? "RUNNING..." : "RUN")
+        </button>
+
+        <div style="margin-left: auto;">
+            @if (_current != null)
+            {
+                <AddToReportButton BuildBlock="BuildCurrentReportBlock" />
+            }
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <div style="padding: 10px 12px; margin-bottom: 10px; border-radius: 5px; border: 1px solid var(--feen-status-err, #EF4444); color: var(--feen-status-err, #EF4444); font-size: 12px;">
+            @_error
+        </div>
+    }
+
+    <!-- 10-Tile Clickable KPI Strip -->
+    @if (_current != null)
+    {
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px; margin-bottom: 10px;">
+            @RenderKpiTile("Total Return", $"{_current.TotalReturnPct:+0.00;-0.00;0.00}%", _current.TotalReturnPct >= 0, "OVERVIEW")
+            @RenderKpiTile("CAGR", $"{_current.CagrPct:+0.00;-0.00;0.00}%", _current.CagrPct >= 0, "PERFORMANCE")
+            @RenderKpiTile("Sharpe", $"{_current.SharpeRatio:0.00}", _current.SharpeRatio >= 1.0, "PERFORMANCE")
+            @RenderKpiTile("Sortino", $"{_current.SortinoRatio:0.00}", _current.SortinoRatio >= 1.2, "PERFORMANCE")
+            @RenderKpiTile("Max DD", $"{_current.MaxDrawdownPct:0.00}%", false, "RISK")
+            @RenderKpiTile("Calmar", $"{_current.CalmarRatio:0.00}", _current.CalmarRatio >= 0.8, "RISK")
+            @RenderKpiTile("Win Rate", $"{_current.WinRatePct:0.0}%", _current.WinRatePct >= 50, "TRADES")
+            @RenderKpiTile("Profit Factor", $"{_current.ProfitFactor:0.00}", _current.ProfitFactor >= 1.2, "TRADES")
+            @RenderKpiTile("Exposure", $"{_current.ExposurePct:0.0}%", true, "EXPOSURE")
+            @RenderKpiTile("Total Costs", $"${_current.TotalCosts:N0}", false, "COSTS")
+        </div>
+    }
+
+    <!-- 13 Tabs Grouped: Run / Quant / Governance -->
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 4px; border-bottom: 1px solid var(--feen-border, rgba(242,242,242,0.14)); padding-bottom: 6px; margin-bottom: 12px; font-size: 11px;">
+        <span style="color: var(--feen-muted, #8b949e); font-weight: 700; margin-right: 4px;">RUN:</span>
+        @foreach (var tab in RunTabs)
+        {
+            @RenderTabButton(tab)
+        }
+        <span style="color: #F59E0B; font-weight: 700; margin: 0 4px 0 10px;">QUANT:</span>
+        @foreach (var tab in QuantTabs)
+        {
+            @RenderTabButton(tab)
+        }
+        <span style="color: #38BDF8; font-weight: 700; margin: 0 4px 0 10px;">GOV:</span>
+        @foreach (var tab in GovTabs)
+        {
+            @RenderTabButton(tab)
+        }
+    </div>
+
+    <!-- Tab Body -->
+    <div style="border: 1px solid var(--feen-border, rgba(242,242,242,0.14)); border-radius: 6px; background: var(--feen-surface, #161b22); padding: 14px; min-height: 280px;">
+        @switch (_activeTab)
+        {
+            case "OVERVIEW":
+                @if (_current == null)
+                {
+                    <div style="color: var(--feen-muted, #8b949e);">Click <strong>RUN</strong> to execute a walk-forward backtest on @_symbol.</div>
+                }
+                else
+                {
+                    <div style="font-weight: 700; margin-bottom: 6px;">@_current.StrategySummary (@_current.StartDate → @_current.EndDate)</div>
+                    <div style="font-size: 12px; color: var(--feen-muted, #8b949e); margin-bottom: 10px;">
+                        Final Equity: <strong>$@_current.FinalEquity.ToString("N2")</strong> | Benchmark: @_current.BenchmarkReturnPct.ToString("+0.00;-0.00")% | Excess: @_current.ExcessReturnPct.ToString("+0.00;-0.00")%
+                    </div>
+                    <svg viewBox="0 0 800 220" style="width: 100%; height: 220px; background: var(--feen-bg, #0d1117); border-radius: 4px;">
+                        <polyline fill="none" stroke="var(--feen-chart-1, #6366F1)" stroke-width="2" points="@BuildEquityPolyline(_current.EquityCurve, p => p.Strategy)" />
+                        <polyline fill="none" stroke="var(--feen-muted, #8b949e)" stroke-width="1.5" stroke-dasharray="4 3" points="@BuildEquityPolyline(_current.EquityCurve, p => p.Benchmark)" />
+                    </svg>
+                }
+                break;
+
+            case "PERFORMANCE":
+                @if (_current != null)
+                {
+                    <div style="font-weight: 700; margin-bottom: 8px;">Monthly Returns Matrix (%)</div>
+                    <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 4px; font-size: 11px;">
+                        @foreach (var cell in _current.MonthlyReturns)
+                        {
+                            var col = cell.ReturnPct >= 0 ? "var(--feen-dir-pos, #00C853)" : "var(--feen-dir-neg, #FF5252)";
+                            <div style="padding: 4px 6px; border: 1px solid var(--feen-border, rgba(242,242,242,0.1)); border-radius: 3px; display: flex; justify-content: space-between;">
+                                <span>@cell.Year-@cell.Month.ToString("D2")</span>
+                                <strong style="color: @col;">@cell.ReturnPct.ToString("+0.0;-0.0")%</strong>
+                            </div>
+                        }
+                    </div>
+                }
+                break;
+
+            case "RISK":
+                @if (_current != null)
+                {
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; font-size: 12px;">
+                        <div>Annualized Volatility: <strong>@_current.AnnualizedVolPct.ToString("F2")%</strong></div>
+                        <div>Max Drawdown: <strong style="color: var(--feen-dir-neg, #FF5252);">@_current.MaxDrawdownPct.ToString("F2")%</strong></div>
+                        <div>Max DD Duration: <strong>@_current.MaxDrawdownDurationDays days</strong></div>
+                        <div>Calmar Ratio: <strong>@_current.CalmarRatio.ToString("F2")</strong></div>
+                    </div>
+                }
+                break;
+
+            case "TRADES":
+                @if (_current != null)
+                {
+                    <div style="overflow-x: auto; font-size: 12px;">
+                        <table style="width: 100%; border-collapse: collapse;">
+                            <thead>
+                                <tr style="text-align: left; color: var(--feen-muted, #8b949e); border-bottom: 1px solid var(--feen-border, rgba(242,242,242,0.14));">
+                                    <th style="padding: 4px;">Entry</th><th style="padding: 4px;">Exit</th><th style="padding: 4px;">Entry Px</th><th style="padding: 4px;">Exit Px</th><th style="padding: 4px;">Ret %</th><th style="padding: 4px;">P&amp;L</th><th style="padding: 4px;">Reason</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var tr in _current.Trades)
+                                {
+                                    var col = tr.Pnl >= 0 ? "var(--feen-dir-pos, #00C853)" : "var(--feen-dir-neg, #FF5252)";
+                                    <tr style="border-bottom: 1px solid rgba(255,255,255,0.05);">
+                                        <td style="padding: 4px;">@tr.EntryDate</td>
+                                        <td style="padding: 4px;">@tr.ExitDate</td>
+                                        <td style="padding: 4px;">$@tr.EntryPrice.ToString("N2")</td>
+                                        <td style="padding: 4px;">$@tr.ExitPrice.ToString("N2")</td>
+                                        <td style="padding: 4px; color: @col;">@tr.ReturnPct.ToString("+0.00;-0.00")%</td>
+                                        <td style="padding: 4px; color: @col;">$@tr.Pnl.ToString("N2")</td>
+                                        <td style="padding: 4px;">@tr.Reason</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+                break;
+
+            case "EXPOSURE":
+                @if (_current != null)
+                {
+                    <div style="font-size: 12px;">
+                        Time in Market: <strong>@_current.ExposurePct.ToString("F1")%</strong> across <strong>@_current.TradingDays</strong> trading days (Skipped sub-lot entries: <strong>@_current.SkippedEntries</strong>).
+                    </div>
+                }
+                break;
+
+            case "COSTS":
+                @if (_current != null)
+                {
+                    <div style="font-size: 12px;">
+                        Total Friction &amp; Commission: <strong>$@_current.TotalCosts.ToString("N2")</strong> | Short Borrow Accrued: <strong>$@_current.TotalBorrowCosts.ToString("N2")</strong>.
+                    </div>
+                }
+                break;
+
+            case "MONTE_CARLO":
+                <AutoLoadPane TData="MonteCarloDto"
+                              Title="Cholesky Monte Carlo Fan (2,000 Paths)"
+                              Policy="AutoLoadPane<MonteCarloDto>.AutoLoadPolicy.Manual"
+                              InputSignature="@($"{_symbol}:{_range}")"
+                              ProvenanceLabel="SIMULATED · 252D"
+                              ManualPreviewDescription="Runs 2,000 stochastic portfolio simulations for the active symbol + SPY benchmark."
+                              OnRun="RunMonteCarloAsync">
+                    <ChildContent Context="mc">
+                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; font-size: 12px;">
+                            <div>Median Terminal: <strong>$@mc.MedianTerminalValue.ToString("N0")</strong></div>
+                            <div>P5 Tail: <strong style="color: var(--feen-dir-neg, #FF5252);">$@mc.P5TerminalValue.ToString("N0")</strong></div>
+                            <div>P95 Upside: <strong style="color: var(--feen-dir-pos, #00C853);">$@mc.P95TerminalValue.ToString("N0")</strong></div>
+                            <div>CVaR 95%: <strong>$@mc.Cvar95TerminalValue.ToString("N0")</strong></div>
+                            <div>Prob of Profit: <strong>@mc.ProbOfProfitPct.ToString("F1")%</strong></div>
+                        </div>
+                    </ChildContent>
+                </AutoLoadPane>
+                break;
+
+            case "OPTIMISE":
+            case "WALK_FWD":
+                <div style="font-size: 12px; color: var(--feen-muted, #8b949e);">
+                    <strong>@_activeTab</strong> is gated behind Manual Run policy. Configure parameter grids or walk-forward windows above and trigger a sweep via <code>POST /api/bquant/factor-ic</code> or <code>/api/backtest/run</code>.
+                </div>
+                break;
+
+            case "COMPARE":
+            case "RUNS":
+                <div style="font-size: 12px;">
+                    <div style="font-weight: 700; margin-bottom: 6px;">Session Run History (@_history.Count runs)</div>
+                    @foreach (var run in _history)
+                    {
+                        <div @onclick="@(() => { _current = run; _activeTab = "OVERVIEW"; })"
+                             style="padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,0.06); cursor: pointer; display: flex; justify-content: space-between;">
+                            <span><strong>@run.Symbol</strong> — @run.StrategySummary</span>
+                            <span>Ret: @run.TotalReturnPct.ToString("+0.0;-0.0")% | Sharpe: @run.SharpeRatio.ToString("F2") | DD: @run.MaxDrawdownPct.ToString("F1")%</span>
+                        </div>
+                    }
+                </div>
+                break;
+
+            case "ASSUMPTIONS":
+                <div style="font-size: 12px; line-height: 1.6;">
+                    <div><strong>Fill Timing:</strong> Signal evaluated at <code>close[i-1]</code>, entry filled at <code>open[i]</code> (zero lookahead).</div>
+                    <div><strong>Intrabar Stops:</strong> Resting Stop-Loss &amp; Trailing-Stop evaluated conservatively against prior-bar peak/trough before bar <code>i</code> extremes; SL beats TP on ambiguous bars.</div>
+                    <div><strong>Execution Model:</strong> @(_current?.ExecutionModelSummary ?? "Shared ExecutionCostModel (commission + adverse bps/ATR slippage + zero-slippage TP limits + short borrow).")</div>
+                </div>
+                break;
+
+            case "RESEARCH":
+                <div style="font-size: 12px;">
+                    Use <strong>+ Add to Report</strong> in the toolbar to append @_symbol backtest metrics directly into <a href="/report-builder">Report Builder</a>.
+                </div>
+                break;
+        }
+    </div>
+</div>
+
+@code {
+    private static readonly string[] RunTabs = ["OVERVIEW", "PERFORMANCE", "RISK", "TRADES", "EXPOSURE", "COSTS"];
+    private static readonly string[] QuantTabs = ["OPTIMISE", "WALK_FWD", "MONTE_CARLO"];
+    private static readonly string[] GovTabs = ["COMPARE", "ASSUMPTIONS", "RUNS", "RESEARCH"];
+
+    private SymbolGroup _linkGroup = SymbolGroup.A;
+    private string _symbol = "NVDA";
+    private string _strategy = "sma_crossover";
+    private string _range = "2y";
+    private bool _allowShort;
+    private double? _trailingStopPct;
+    private string _activeTab = "OVERVIEW";
+    private bool _running;
+    private string? _error;
+
+    private BacktestDto? _current;
+    private readonly List<BacktestDto> _history = new();
+
+    protected override void OnInitialized()
+    {
+        LinkBus.OnGroupSlotChanged += OnLinkedSymbolChanged;
+        var existing = LinkBus.Get(_linkGroup);
+        if (existing != null) _symbol = existing.Symbol;
+    }
+
+    private void OnLinkedSymbolChanged(SymbolGroup grp, string slot, SymbolRef sym, string? sourcePanelId)
+    {
+        if (grp == _linkGroup && slot == SymbolLinkBus.PrimarySlot && sourcePanelId != "backtest-workbench")
+        {
+            _symbol = sym.Symbol;
+            InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task RunBacktestAsync()
+    {
+        _running = true;
+        _error = null;
+        StateHasChanged();
+
+        try
+        {
+            LinkBus.Publish(_linkGroup, new SymbolRef(_symbol), sourcePanelId: "backtest-workbench");
+            var payload = new
+            {
+                symbol = _symbol,
+                strategy = _strategy,
+                range = _range,
+                allowShort = _allowShort,
+                trailingStopPct = _trailingStopPct,
+            };
+            var resp = await Http.PostAsJsonAsync("api/backtest/run", payload);
+            if (!resp.IsSuccessStatusCode)
+            {
+                _error = await resp.Content.ReadAsStringAsync();
+                return;
+            }
+
+            _current = await resp.Content.ReadFromJsonAsync<BacktestDto>();
+            if (_current != null)
+            {
+                _history.Insert(0, _current);
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _running = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task<MonteCarloDto> RunMonteCarloAsync()
+    {
+        var resp = await Http.PostAsJsonAsync("api/bquant/monte-carlo", new
+        {
+            weights = new Dictionary<string, double> { [_symbol] = 0.7, ["SPY"] = 0.3 },
+            initialCapital = 100_000,
+            horizonDays = 252,
+            paths = 2000,
+        });
+        resp.EnsureSuccessStatusCode();
+        return (await resp.Content.ReadFromJsonAsync<MonteCarloDto>()) ?? new MonteCarloDto();
+    }
+
+    private ReportBlock BuildCurrentReportBlock()
+    {
+        var b = _current!;
+        return new ReportBlock(
+            Id: string.Empty,
+            SourcePanel: "BacktestWorkbench",
+            Title: $"Backtest Tearsheet: {b.StrategySummary}",
+            InputEcho: $"Symbol={b.Symbol}, Range={b.Range}, Short={_allowShort}",
+            Metrics: new Dictionary<string, string>
+            {
+                ["Total Return"] = $"{b.TotalReturnPct:+0.00;-0.00}%",
+                ["CAGR"] = $"{b.CagrPct:+0.00;-0.00}%",
+                ["Sharpe Ratio"] = $"{b.SharpeRatio:0.00}",
+                ["Max Drawdown"] = $"{b.MaxDrawdownPct:0.00}%",
+                ["Win Rate"] = $"{b.WinRatePct:0.0}%",
+                ["Total Costs"] = $"${b.TotalCosts:N2}",
+            });
+    }
+
+    private RenderFragment RenderKpiTile(string label, string value, bool positiveHint, string targetTab) => __builder =>
+    {
+        <div @onclick="@(() => _activeTab = targetTab)"
+             title="Jump to @targetTab"
+             style="padding: 6px 8px; border: 1px solid var(--feen-border, rgba(242,242,242,0.14)); border-radius: 4px; background: var(--feen-surface, #161b22); cursor: pointer;">
+            <div style="font-size: 10px; color: var(--feen-muted, #8b949e); text-transform: uppercase;">@label</div>
+            <div style="font-size: 14px; font-weight: 700; color: @(positiveHint ? "var(--feen-dir-pos, #00C853)" : "var(--feen-text, #e6edf3)");">@value</div>
+        </div>
+    };
+
+    private RenderFragment RenderTabButton(string tab) => __builder =>
+    {
+        bool active = _activeTab == tab;
+        <button type="button" @onclick="@(() => _activeTab = tab)"
+                style="padding: 3px 8px; border-radius: 4px; border: 1px solid @(active ? "#3B82F6" : "transparent"); background: @(active ? "rgba(59,130,246,0.2)" : "transparent"); color: @(active ? "#fff" : "var(--feen-muted, #8b949e)"); font-weight: @(active ? "700" : "500"); cursor: pointer;">
+            @tab.Replace('_', ' ')
+        </button>
+    };
+
+    private static string BuildEquityPolyline(List<EquityPtDto> curve, Func<EquityPtDto, double> selector)
+    {
+        if (curve.Count == 0) return string.Empty;
+        var xs = Enumerable.Range(0, curve.Count).Select(i => (double)i).ToList();
+        var ys = curve.Select(selector).ToList();
+        var decimated = ChartKitMath.DecimateMinMax(xs, ys, 400);
+        double minY = decimated.Where(p => double.IsFinite(p.Y)).Min(p => p.Y);
+        double maxY = decimated.Where(p => double.IsFinite(p.Y)).Max(p => p.Y);
+        double spanY = Math.Max(1e-6, maxY - minY);
+        double maxX = Math.Max(1.0, curve.Count - 1);
+
+        return string.Join(' ', decimated.Where(p => double.IsFinite(p.Y)).Select(p =>
+        {
+            double px = 10 + (p.X / maxX) * 780;
+            double py = 205 - ((p.Y - minY) / spanY) * 190;
+            return $"{px:F1},{py:F1}";
+        }));
+    }
+
+    public void Dispose()
+    {
+        LinkBus.OnGroupSlotChanged -= OnLinkedSymbolChanged;
+    }
+
+    public sealed class BacktestDto
+    {
+        public string Symbol { get; set; } = string.Empty;
+        public string StrategySummary { get; set; } = string.Empty;
+        public string Range { get; set; } = string.Empty;
+        public string StartDate { get; set; } = string.Empty;
+        public string EndDate { get; set; } = string.Empty;
+        public int TradingDays { get; set; }
+        public double FinalEquity { get; set; }
+        public double TotalReturnPct { get; set; }
+        public double CagrPct { get; set; }
+        public double BenchmarkReturnPct { get; set; }
+        public double ExcessReturnPct { get; set; }
+        public double AnnualizedVolPct { get; set; }
+        public double SharpeRatio { get; set; }
+        public double SortinoRatio { get; set; }
+        public double CalmarRatio { get; set; }
+        public double MaxDrawdownPct { get; set; }
+        public int MaxDrawdownDurationDays { get; set; }
+        public double WinRatePct { get; set; }
+        public double ProfitFactor { get; set; }
+        public double ExposurePct { get; set; }
+        public double TotalCosts { get; set; }
+        public int SkippedEntries { get; set; }
+        public double TotalBorrowCosts { get; set; }
+        public string ExecutionModelSummary { get; set; } = string.Empty;
+        public List<EquityPtDto> EquityCurve { get; set; } = new();
+        public List<MonthlyCellDto> MonthlyReturns { get; set; } = new();
+        public List<TradeDto> Trades { get; set; } = new();
+    }
+
+    public sealed class EquityPtDto { public string Date { get; set; } = ""; public double Strategy { get; set; } public double Benchmark { get; set; } }
+    public sealed class MonthlyCellDto { public int Year { get; set; } public int Month { get; set; } public double ReturnPct { get; set; } }
+    public sealed class TradeDto { public string EntryDate { get; set; } = ""; public string ExitDate { get; set; } = ""; public double EntryPrice { get; set; } public double ExitPrice { get; set; } public double ReturnPct { get; set; } public double Pnl { get; set; } public string Reason { get; set; } = ""; }
+    public sealed class MonteCarloDto { public double MedianTerminalValue { get; set; } public double P5TerminalValue { get; set; } public double P95TerminalValue { get; set; } public double Cvar95TerminalValue { get; set; } public double ProbOfProfitPct { get; set; } }
+}

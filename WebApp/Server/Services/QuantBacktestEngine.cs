@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using QuantResearchAgent.Services.Quant;
+using QuantResearchAgent.Services.Storage;
 
 namespace Server.Services;
 
@@ -22,6 +24,11 @@ public sealed class BacktestRequest
     public double SlippageBps { get; set; } = 5.0;
     public double? StopLossPct { get; set; }
     public double? TakeProfitPct { get; set; }
+    public bool AllowShort { get; set; } = false;
+    public double? TrailingStopPct { get; set; }
+    public double LotSize { get; set; } = 0;
+    public double AtrSlippageFraction { get; set; } = 0;
+    public double ShortBorrowPctAnnual { get; set; } = 1.0;
 }
 
 public sealed record OhlcvBar(DateTime Date, double Open, double High, double Low, double Close, long Volume);
@@ -67,6 +74,9 @@ public sealed class BacktestTearsheet
     public double AvgTradeReturnPct { get; set; }
     public double ExposurePct { get; set; }
     public double TotalCosts { get; set; }
+    public int SkippedEntries { get; set; }
+    public double TotalBorrowCosts { get; set; }
+    public string ExecutionModelSummary { get; set; } = string.Empty;
     public List<BacktestEquityPoint> EquityCurve { get; set; } = new();
     public List<MonthlyReturnCell> MonthlyReturns { get; set; } = new();
     public List<BacktestTrade> Trades { get; set; } = new();
@@ -77,10 +87,12 @@ public sealed class QuantBacktestEngine
     private static readonly HttpClient YahooClient = CreateYahooClient();
     private static readonly ConcurrentDictionary<string, (DateTime Expires, List<OhlcvBar> Bars)> BarCache = new();
     private readonly ILogger<QuantBacktestEngine> _logger;
+    private readonly SqliteCacheStore? _cacheStore;
 
-    public QuantBacktestEngine(ILogger<QuantBacktestEngine> logger)
+    public QuantBacktestEngine(ILogger<QuantBacktestEngine> logger, SqliteCacheStore? cacheStore = null)
     {
         _logger = logger;
+        _cacheStore = cacheStore;
     }
 
     private static HttpClient CreateYahooClient()
@@ -166,12 +178,21 @@ public sealed class QuantBacktestEngine
         var symbol = (req.Symbol ?? "NVDA").Trim().ToUpperInvariant();
         var range = NormalizeRange(req.Range);
         var bars = await FetchDailyBarsAsync(symbol, range, ct);
+        return RunOnBars(req, bars, ct);
+    }
+
+    public BacktestTearsheet RunOnBars(BacktestRequest rawRequest, IReadOnlyList<OhlcvBar> bars, CancellationToken ct = default)
+    {
+        var req = ParseNaturalLanguage(rawRequest);
+        var symbol = (req.Symbol ?? "NVDA").Trim().ToUpperInvariant();
+        var range = NormalizeRange(req.Range);
         if (bars.Count < 40)
         {
             throw new InvalidOperationException($"Insufficient historical bars ({bars.Count}) for {symbol} over range {range}.");
         }
 
         var closes = bars.Select(b => b.Close).ToArray();
+        var atr14 = ComputeAtr(bars, 14);
         var n = bars.Count;
         var strategy = (req.Strategy ?? "sma_crossover").Trim().ToLowerInvariant();
         var fast = Math.Clamp(req.FastPeriod, 2, Math.Max(5, n / 4));
@@ -197,15 +218,27 @@ public sealed class QuantBacktestEngine
         };
         warmup = Math.Min(warmup, n - 10);
 
+        var costModel = new ExecutionCostModel(
+            CommissionPct: Math.Max(0, req.CommissionBps) / 10_000.0,
+            SlippageBps: Math.Max(0, req.SlippageBps),
+            AtrSlippageFraction: Math.Max(0, req.AtrSlippageFraction),
+            BorrowPctAnnual: Math.Max(0, req.ShortBorrowPctAnnual),
+            LotSize: Math.Max(0, req.LotSize));
+
         // Walk-forward execution: signal evaluated at close[i-1], executed at open[i] (no lookahead!)
+        // Intrabar resting SL/TrailingStop/TP evaluated conservatively against bar[i] H/L using prior-bar peak/trough.
         double capital = req.InitialCapital > 0 ? req.InitialCapital : 100_000;
         double cash = capital;
         double shares = 0;
-        bool inPosition = false;
+        int posDir = 0; // 0 = flat, +1 = long, -1 = short
         double entryPrice = 0;
+        double entryFeesPaid = 0;
+        double peakPriorToBar = 0;
+        double troughPriorToBar = double.MaxValue;
         int entryIndex = 0;
         double totalCosts = 0;
-        double costRate = Math.Max(0, req.CommissionBps + req.SlippageBps) / 10_000.0;
+        double totalBorrowCosts = 0;
+        int skippedEntries = 0;
 
         var trades = new List<BacktestTrade>();
         var rawEquity = new List<(DateTime Date, double Strat, double Bench)>(n - warmup);
@@ -214,76 +247,188 @@ public sealed class QuantBacktestEngine
 
         for (int i = warmup; i < n; i++)
         {
+            ct.ThrowIfCancellationRequested();
             var bar = bars[i];
             int prev = i - 1;
+            double barAtr = atr14[prev];
 
-            bool wantEnter = false;
-            bool wantExit = false;
-            string exitReason = "Signal";
+            // 1. Intrabar resting Stop-Loss / Trailing-Stop / Take-Profit check (before signal reversal)
+            bool exitedIntrabar = false;
+            if (posDir == 1 && shares > 0)
+            {
+                double stopTrigger = double.MinValue;
+                string stopLabel = "StopLoss";
+                if (req.StopLossPct.HasValue)
+                {
+                    double fixedSl = entryPrice * (1.0 - Math.Abs(req.StopLossPct.Value) / 100.0);
+                    if (fixedSl > stopTrigger) { stopTrigger = fixedSl; stopLabel = $"StopLoss -{Math.Abs(req.StopLossPct.Value):F1}%"; }
+                }
+                if (req.TrailingStopPct.HasValue && peakPriorToBar > 0)
+                {
+                    double trailSl = peakPriorToBar * (1.0 - Math.Abs(req.TrailingStopPct.Value) / 100.0);
+                    if (trailSl > stopTrigger) { stopTrigger = trailSl; stopLabel = $"TrailingStop -{Math.Abs(req.TrailingStopPct.Value):F1}%"; }
+                }
 
+                double tpTrigger = req.TakeProfitPct.HasValue
+                    ? entryPrice * (1.0 + Math.Abs(req.TakeProfitPct.Value) / 100.0)
+                    : double.MaxValue;
+
+                // Conservative ordering: Stop beats Take-Profit if both levels lie within the same bar
+                if (stopTrigger > double.MinValue && bar.Low <= stopTrigger)
+                {
+                    double rawExit = bar.Open > 0 && bar.Open <= stopTrigger ? bar.Open : stopTrigger;
+                    double sellFill = costModel.ComputeFillPrice(rawExit, isBuy: false, isLimitOrder: false, barAtr);
+                    double exitFees = costModel.ComputeTotalFees(shares, sellFill, isBuy: false);
+                    totalCosts += exitFees;
+                    double proceeds = (shares * sellFill) - exitFees;
+                    double pnl = proceeds - (shares * entryPrice) - entryFeesPaid;
+                    double retPct = entryPrice > 0 ? ((sellFill / entryPrice) - 1.0) * 100.0 : 0;
+                    trades.Add(new BacktestTrade(
+                        bars[entryIndex].Date.ToString("yyyy-MM-dd"),
+                        bar.Date.ToString("yyyy-MM-dd"),
+                        Math.Round(entryPrice, 2),
+                        Math.Round(sellFill, 2),
+                        Math.Round(retPct, 2),
+                        Math.Round(pnl, 2),
+                        Math.Max(1, i - entryIndex),
+                        stopLabel));
+                    cash += proceeds;
+                    shares = 0;
+                    posDir = 0;
+                    exitedIntrabar = true;
+                }
+                else if (tpTrigger < double.MaxValue && bar.High >= tpTrigger)
+                {
+                    double rawExit = bar.Open > 0 && bar.Open >= tpTrigger ? bar.Open : tpTrigger;
+                    double sellFill = costModel.ComputeFillPrice(rawExit, isBuy: false, isLimitOrder: true, barAtr);
+                    double exitFees = costModel.ComputeTotalFees(shares, sellFill, isBuy: false);
+                    totalCosts += exitFees;
+                    double proceeds = (shares * sellFill) - exitFees;
+                    double pnl = proceeds - (shares * entryPrice) - entryFeesPaid;
+                    double retPct = entryPrice > 0 ? ((sellFill / entryPrice) - 1.0) * 100.0 : 0;
+                    trades.Add(new BacktestTrade(
+                        bars[entryIndex].Date.ToString("yyyy-MM-dd"),
+                        bar.Date.ToString("yyyy-MM-dd"),
+                        Math.Round(entryPrice, 2),
+                        Math.Round(sellFill, 2),
+                        Math.Round(retPct, 2),
+                        Math.Round(pnl, 2),
+                        Math.Max(1, i - entryIndex),
+                        $"TakeProfit +{Math.Abs(req.TakeProfitPct!.Value):F1}%"));
+                    cash += proceeds;
+                    shares = 0;
+                    posDir = 0;
+                    exitedIntrabar = true;
+                }
+            }
+            else if (posDir == -1 && shares > 0)
+            {
+                double stopTrigger = double.MaxValue;
+                string stopLabel = "ShortStopLoss";
+                if (req.StopLossPct.HasValue)
+                {
+                    double fixedSl = entryPrice * (1.0 + Math.Abs(req.StopLossPct.Value) / 100.0);
+                    if (fixedSl < stopTrigger) { stopTrigger = fixedSl; stopLabel = $"StopLoss -{Math.Abs(req.StopLossPct.Value):F1}%"; }
+                }
+                if (req.TrailingStopPct.HasValue && troughPriorToBar < double.MaxValue)
+                {
+                    double trailSl = troughPriorToBar * (1.0 + Math.Abs(req.TrailingStopPct.Value) / 100.0);
+                    if (trailSl < stopTrigger) { stopTrigger = trailSl; stopLabel = $"TrailingStop -{Math.Abs(req.TrailingStopPct.Value):F1}%"; }
+                }
+
+                double tpTrigger = req.TakeProfitPct.HasValue
+                    ? entryPrice * (1.0 - Math.Abs(req.TakeProfitPct.Value) / 100.0)
+                    : double.MinValue;
+
+                if (stopTrigger < double.MaxValue && bar.High >= stopTrigger)
+                {
+                    double rawExit = bar.Open > 0 && bar.Open >= stopTrigger ? bar.Open : stopTrigger;
+                    double buyFill = costModel.ComputeFillPrice(rawExit, isBuy: true, isLimitOrder: false, barAtr);
+                    double exitFees = costModel.ComputeTotalFees(shares, buyFill, isBuy: true);
+                    totalCosts += exitFees;
+                    double coverCost = (shares * buyFill) + exitFees;
+                    double pnl = (shares * (entryPrice - buyFill)) - entryFeesPaid - exitFees;
+                    double retPct = entryPrice > 0 ? ((entryPrice - buyFill) / entryPrice) * 100.0 : 0;
+                    trades.Add(new BacktestTrade(
+                        bars[entryIndex].Date.ToString("yyyy-MM-dd"),
+                        bar.Date.ToString("yyyy-MM-dd"),
+                        Math.Round(entryPrice, 2),
+                        Math.Round(buyFill, 2),
+                        Math.Round(retPct, 2),
+                        Math.Round(pnl, 2),
+                        Math.Max(1, i - entryIndex),
+                        stopLabel));
+                    cash -= coverCost;
+                    shares = 0;
+                    posDir = 0;
+                    exitedIntrabar = true;
+                }
+                else if (tpTrigger > double.MinValue && bar.Low <= tpTrigger)
+                {
+                    double rawExit = bar.Open > 0 && bar.Open <= tpTrigger ? bar.Open : tpTrigger;
+                    double buyFill = costModel.ComputeFillPrice(rawExit, isBuy: true, isLimitOrder: true, barAtr);
+                    double exitFees = costModel.ComputeTotalFees(shares, buyFill, isBuy: true);
+                    totalCosts += exitFees;
+                    double coverCost = (shares * buyFill) + exitFees;
+                    double pnl = (shares * (entryPrice - buyFill)) - entryFeesPaid - exitFees;
+                    double retPct = entryPrice > 0 ? ((entryPrice - buyFill) / entryPrice) * 100.0 : 0;
+                    trades.Add(new BacktestTrade(
+                        bars[entryIndex].Date.ToString("yyyy-MM-dd"),
+                        bar.Date.ToString("yyyy-MM-dd"),
+                        Math.Round(entryPrice, 2),
+                        Math.Round(buyFill, 2),
+                        Math.Round(retPct, 2),
+                        Math.Round(pnl, 2),
+                        Math.Max(1, i - entryIndex),
+                        $"TakeProfit +{Math.Abs(req.TakeProfitPct!.Value):F1}%"));
+                    cash -= coverCost;
+                    shares = 0;
+                    posDir = 0;
+                    exitedIntrabar = true;
+                }
+            }
+
+            // 2. Evaluate signal at close[prev]
+            bool bullSignal = false;
+            bool bearSignal = false;
             switch (strategy)
             {
                 case "buy_and_hold":
-                    wantEnter = !inPosition;
+                    bullSignal = true;
                     break;
                 case "ema_crossover":
-                    wantEnter = !inPosition && fastEma[prev] > slowEma[prev];
-                    wantExit = inPosition && fastEma[prev] < slowEma[prev];
+                    bullSignal = fastEma[prev] > slowEma[prev];
+                    bearSignal = fastEma[prev] < slowEma[prev];
                     break;
                 case "rsi_mean_reversion":
-                    wantEnter = !inPosition && rsi[prev] <= req.RsiOversold;
-                    wantExit = inPosition && rsi[prev] >= req.RsiOverbought;
+                    bullSignal = rsi[prev] <= req.RsiOversold;
+                    bearSignal = rsi[prev] >= req.RsiOverbought;
                     break;
                 case "bollinger_breakout":
-                    wantEnter = !inPosition && closes[prev] <= bbLower[prev];
-                    wantExit = inPosition && closes[prev] >= bbMid[prev];
+                    bullSignal = closes[prev] <= bbLower[prev];
+                    bearSignal = closes[prev] >= bbMid[prev];
                     break;
                 case "macd_momentum":
-                    wantEnter = !inPosition && macdLine[prev] > macdSig[prev];
-                    wantExit = inPosition && macdLine[prev] < macdSig[prev];
+                    bullSignal = macdLine[prev] > macdSig[prev];
+                    bearSignal = macdLine[prev] < macdSig[prev];
                     break;
                 default: // sma_crossover
-                    wantEnter = !inPosition && fastSma[prev] > slowSma[prev];
-                    wantExit = inPosition && fastSma[prev] < slowSma[prev];
+                    bullSignal = fastSma[prev] > slowSma[prev];
+                    bearSignal = fastSma[prev] < slowSma[prev];
                     break;
-            }
-
-            // Stop-loss / take-profit evaluated against previous close
-            if (inPosition && !wantExit)
-            {
-                double unrealizedPct = ((closes[prev] - entryPrice) / entryPrice) * 100.0;
-                if (req.StopLossPct.HasValue && unrealizedPct <= -Math.Abs(req.StopLossPct.Value))
-                {
-                    wantExit = true;
-                    exitReason = $"StopLoss -{Math.Abs(req.StopLossPct.Value):F1}%";
-                }
-                else if (req.TakeProfitPct.HasValue && unrealizedPct >= Math.Abs(req.TakeProfitPct.Value))
-                {
-                    wantExit = true;
-                    exitReason = $"TakeProfit +{Math.Abs(req.TakeProfitPct.Value):F1}%";
-                }
             }
 
             double execPrice = bar.Open > 0 ? bar.Open : bar.Close;
-            if (wantEnter && !inPosition && execPrice > 0)
+
+            // Signal-driven exit
+            if (!exitedIntrabar && posDir == 1 && bearSignal && execPrice > 0)
             {
-                double buyFill = execPrice * (1.0 + costRate);
-                double cost = cash * costRate;
-                totalCosts += cost;
-                shares = cash / buyFill;
-                cash = 0;
-                entryPrice = buyFill;
-                entryIndex = i;
-                inPosition = true;
-            }
-            else if (wantExit && inPosition && execPrice > 0)
-            {
-                double sellFill = execPrice * (1.0 - costRate);
-                double gross = shares * execPrice;
-                totalCosts += gross * costRate;
-                double proceeds = shares * sellFill;
-                double pnl = proceeds - (shares * entryPrice);
-                double retPct = ((sellFill / entryPrice) - 1.0) * 100.0;
+                double sellFill = costModel.ComputeFillPrice(execPrice, isBuy: false, isLimitOrder: false, barAtr);
+                double exitFees = costModel.ComputeTotalFees(shares, sellFill, isBuy: false);
+                totalCosts += exitFees;
+                double proceeds = (shares * sellFill) - exitFees;
+                double pnl = proceeds - (shares * entryPrice) - entryFeesPaid;
+                double retPct = entryPrice > 0 ? ((sellFill / entryPrice) - 1.0) * 100.0 : 0;
                 trades.Add(new BacktestTrade(
                     bars[entryIndex].Date.ToString("yyyy-MM-dd"),
                     bar.Date.ToString("yyyy-MM-dd"),
@@ -292,24 +437,117 @@ public sealed class QuantBacktestEngine
                     Math.Round(retPct, 2),
                     Math.Round(pnl, 2),
                     Math.Max(1, i - entryIndex),
-                    exitReason));
-                cash = proceeds;
+                    "Signal"));
+                cash += proceeds;
                 shares = 0;
-                inPosition = false;
+                posDir = 0;
+            }
+            else if (!exitedIntrabar && posDir == -1 && bullSignal && execPrice > 0)
+            {
+                double buyFill = costModel.ComputeFillPrice(execPrice, isBuy: true, isLimitOrder: false, barAtr);
+                double exitFees = costModel.ComputeTotalFees(shares, buyFill, isBuy: true);
+                totalCosts += exitFees;
+                double coverCost = (shares * buyFill) + exitFees;
+                double pnl = (shares * (entryPrice - buyFill)) - entryFeesPaid - exitFees;
+                double retPct = entryPrice > 0 ? ((entryPrice - buyFill) / entryPrice) * 100.0 : 0;
+                trades.Add(new BacktestTrade(
+                    bars[entryIndex].Date.ToString("yyyy-MM-dd"),
+                    bar.Date.ToString("yyyy-MM-dd"),
+                    Math.Round(entryPrice, 2),
+                    Math.Round(buyFill, 2),
+                    Math.Round(retPct, 2),
+                    Math.Round(pnl, 2),
+                    Math.Max(1, i - entryIndex),
+                    "Signal"));
+                cash -= coverCost;
+                shares = 0;
+                posDir = 0;
             }
 
-            if (inPosition) daysInMarket++;
-            double equity = cash + (shares * bar.Close);
+            // Signal-driven entry (do not re-enter on the same bar that just stopped out intrabar)
+            if (!exitedIntrabar && posDir == 0 && execPrice > 0)
+            {
+                if (bullSignal)
+                {
+                    double qty = costModel.MaxAffordableQty(cash, execPrice, barAtr, isBuy: true);
+                    if (qty > 0)
+                    {
+                        double buyFill = costModel.ComputeFillPrice(execPrice, isBuy: true, isLimitOrder: false, barAtr);
+                        double fees = costModel.ComputeTotalFees(qty, buyFill, isBuy: true);
+                        totalCosts += fees;
+                        cash -= (qty * buyFill) + fees;
+                        shares = qty;
+                        posDir = 1;
+                        entryPrice = buyFill;
+                        entryFeesPaid = fees;
+                        entryIndex = i;
+                        peakPriorToBar = buyFill;
+                        troughPriorToBar = double.MaxValue;
+                    }
+                    else
+                    {
+                        skippedEntries++;
+                    }
+                }
+                else if (req.AllowShort && bearSignal)
+                {
+                    double qty = costModel.MaxAffordableQty(cash, execPrice, barAtr, isBuy: false);
+                    if (qty > 0)
+                    {
+                        double shortFill = costModel.ComputeFillPrice(execPrice, isBuy: false, isLimitOrder: false, barAtr);
+                        double fees = costModel.ComputeTotalFees(qty, shortFill, isBuy: false);
+                        totalCosts += fees;
+                        cash += (qty * shortFill) - fees;
+                        shares = qty;
+                        posDir = -1;
+                        entryPrice = shortFill;
+                        entryFeesPaid = fees;
+                        entryIndex = i;
+                        troughPriorToBar = shortFill;
+                        peakPriorToBar = 0;
+                    }
+                    else
+                    {
+                        skippedEntries++;
+                    }
+                }
+            }
+
+            // Update prior-bar peak/trough AFTER intrabar checks for conservative next-bar trailing stops,
+            // and accrue short borrow cost for bars held short.
+            if (posDir == 1)
+            {
+                daysInMarket++;
+                peakPriorToBar = Math.Max(peakPriorToBar, bar.High);
+            }
+            else if (posDir == -1)
+            {
+                daysInMarket++;
+                troughPriorToBar = Math.Min(troughPriorToBar, bar.Low);
+                double borrowCost = costModel.ComputeBorrowCost(shares * bar.Close, 1);
+                if (borrowCost > 0)
+                {
+                    cash -= borrowCost;
+                    totalBorrowCosts += borrowCost;
+                    totalCosts += borrowCost;
+                }
+            }
+
+            double equity = cash + (posDir * shares * bar.Close);
             double benchEquity = capital * (bar.Close / benchStart);
             rawEquity.Add((bar.Date, equity, benchEquity));
         }
 
         // Close open position in blotter as Mark-to-Market if still holding at end
-        if (inPosition && shares > 0)
+        if (posDir != 0 && shares > 0)
         {
             var last = bars[^1];
-            double pnl = (shares * last.Close) - (shares * entryPrice);
-            double retPct = ((last.Close / entryPrice) - 1.0) * 100.0;
+            double pnl = posDir == 1
+                ? (shares * last.Close) - (shares * entryPrice) - entryFeesPaid
+                : (shares * (entryPrice - last.Close)) - entryFeesPaid;
+            double retPct = entryPrice > 0
+                ? (posDir == 1 ? ((last.Close / entryPrice) - 1.0) : ((entryPrice - last.Close) / entryPrice)) * 100.0
+                : 0;
             trades.Add(new BacktestTrade(
                 bars[entryIndex].Date.ToString("yyyy-MM-dd"),
                 last.Date.ToString("yyyy-MM-dd"),
@@ -428,6 +666,9 @@ public sealed class QuantBacktestEngine
             AvgTradeReturnPct = trades.Count > 0 ? Math.Round(trades.Average(t => t.ReturnPct), 2) : 0,
             ExposurePct = rawEquity.Count > 0 ? Math.Round((daysInMarket * 100.0) / rawEquity.Count, 1) : 0,
             TotalCosts = Math.Round(totalCosts, 2),
+            SkippedEntries = skippedEntries,
+            TotalBorrowCosts = Math.Round(totalBorrowCosts, 2),
+            ExecutionModelSummary = $"Comm={req.CommissionBps:F1}bps Slip={req.SlippageBps:F1}bps+ATR*{req.AtrSlippageFraction:F2} Lot={req.LotSize:F0} Short={req.AllowShort}",
             EquityCurve = sampledCurve,
             MonthlyReturns = monthlyReturns,
             Trades = trades.TakeLast(60).ToList(),
@@ -441,6 +682,20 @@ public sealed class QuantBacktestEngine
         if (BarCache.TryGetValue(cacheKey, out var cached) && cached.Expires > DateTime.UtcNow)
         {
             return cached.Bars;
+        }
+
+        if (_cacheStore != null && _cacheStore.TryGet($"bars:{cacheKey}", 1, out var persistedJson, out _, allowStale: false))
+        {
+            try
+            {
+                var persistedBars = JsonSerializer.Deserialize<List<OhlcvBar>>(persistedJson);
+                if (persistedBars is { Count: > 0 })
+                {
+                    BarCache[cacheKey] = (DateTime.UtcNow.AddMinutes(5), persistedBars);
+                    return persistedBars;
+                }
+            }
+            catch { }
         }
 
         var url = $"https://query1.finance.yahoo.com/v8/finance/chart/{Uri.EscapeDataString(yahooSym)}?range={range}&interval=1d";
@@ -476,6 +731,7 @@ public sealed class QuantBacktestEngine
         }
 
         BarCache[cacheKey] = (DateTime.UtcNow.AddMinutes(5), bars);
+        _cacheStore?.Set($"bars:{cacheKey}", JsonSerializer.Serialize(bars), TimeSpan.FromMinutes(5), 1);
         return bars;
     }
 
@@ -565,6 +821,30 @@ public sealed class QuantBacktestEngine
         for (int i = 0; i < values.Length; i++) macd[i] = ema12[i] - ema26[i];
         var sig = ComputeEma(macd, 9);
         return (macd, sig);
+    }
+
+    private static double[] ComputeAtr(IReadOnlyList<OhlcvBar> bars, int period)
+    {
+        var atr = new double[bars.Count];
+        if (bars.Count == 0) return atr;
+        double sum = bars[0].High - bars[0].Low;
+        atr[0] = sum;
+        for (int i = 1; i < bars.Count; i++)
+        {
+            double tr = Math.Max(
+                bars[i].High - bars[i].Low,
+                Math.Max(Math.Abs(bars[i].High - bars[i - 1].Close), Math.Abs(bars[i].Low - bars[i - 1].Close)));
+            if (i < period)
+            {
+                sum += tr;
+                atr[i] = sum / (i + 1);
+            }
+            else
+            {
+                atr[i] = ((atr[i - 1] * (period - 1)) + tr) / period;
+            }
+        }
+        return atr;
     }
 
     private static List<T> Downsample<T>(List<T> items, int maxCount)

@@ -12,6 +12,7 @@ using Microsoft.SemanticKernel;
 using Microsoft.SemanticKernel.ChatCompletion;
 using QuantResearchAgent.Core;
 using QuantResearchAgent.Services;
+using QuantResearchAgent.Services.Agents;
 using QuantResearchAgent.Plugins;
 
 namespace QuantResearchAgent.Services
@@ -43,7 +44,7 @@ namespace QuantResearchAgent.Services
             return client;
         }
         
-        private readonly List<ToolUsage> _toolUsageLog = new();
+        private readonly ToolResultStore? _resultStore;
 
         public FeenRAGenticService(
             MarketDataService marketDataService,
@@ -54,7 +55,8 @@ namespace QuantResearchAgent.Services
             NewsSentimentAnalysisService sentimentNewsService,
             GoogleWebSearchPlugin googleSearchPlugin,
             Kernel kernel,
-            AchestService? achest = null)
+            AchestService? achest = null,
+            ToolResultStore? resultStore = null)
         {
             _marketDataService = marketDataService;
             _statisticalService = statisticalService;
@@ -66,11 +68,12 @@ namespace QuantResearchAgent.Services
             _openAIKernel = kernel;
             _deepSeekKernel = kernel; // Use same kernel for now
             _achest = achest;
+            _resultStore = resultStore;
         }
 
         public async Task<FeenResponse> ChatAsync(string userMessage, string modelProvider = "openai", List<ConversationMessage>? conversationHistory = null)
         {
-            _toolUsageLog.Clear();
+            var toolUsageLog = new List<ToolUsage>();
             var kernel = modelProvider.ToLower() == "deepseek" ? _deepSeekKernel : _openAIKernel;
             
             try
@@ -82,7 +85,7 @@ namespace QuantResearchAgent.Services
                 var toolPlan = await AnalyzeAndPlanToolsAsync(userMessage, kernel);
                 
                 // Execute tools based on the plan
-                var toolResults = await ExecuteToolsAsync(toolPlan);
+                var toolResults = await ExecuteToolsAsync(toolPlan, toolUsageLog);
                 
                 // Generate final response with context
                 var finalResponse = await GenerateFinalResponseAsync(userMessage, toolResults, kernel, conversationHistory);
@@ -90,7 +93,7 @@ namespace QuantResearchAgent.Services
                 return new FeenResponse
                 {
                     Message = finalResponse,
-                    ToolsUsed = _toolUsageLog,
+                    ToolsUsed = toolUsageLog,
                     ModelProvider = modelProvider,
                     Timestamp = DateTime.UtcNow,
                     ConversationHistory = conversationHistory ?? new List<ConversationMessage>()
@@ -101,7 +104,7 @@ namespace QuantResearchAgent.Services
                 return new FeenResponse
                 {
                     Message = $"I apologize, but I encountered an error: {ex.Message}. Please try rephrasing your question.",
-                    ToolsUsed = _toolUsageLog,
+                    ToolsUsed = toolUsageLog,
                     ModelProvider = modelProvider,
                     Timestamp = DateTime.UtcNow,
                     ConversationHistory = conversationHistory ?? new List<ConversationMessage>()
@@ -287,7 +290,7 @@ Respond with a JSON object of tools to use:
             return new ToolPlan { ToolCalls = tools, RequiresRealTimeData = true };
         }
 
-        private async Task<Dictionary<string, ToolResult>> ExecuteToolsAsync(ToolPlan plan)
+        private async Task<Dictionary<string, ToolResult>> ExecuteToolsAsync(ToolPlan plan, List<ToolUsage> toolUsageLog)
         {
             var results = new Dictionary<string, ToolResult>();
 
@@ -309,10 +312,27 @@ Respond with a JSON object of tools to use:
                         _ => new ToolResult { Success = false, Data = "Unknown tool", Error = $"Tool {toolCall.Name} not found" }
                     };
 
+                    if (result.Success && result.Data != null && _resultStore != null)
+                    {
+                        try
+                        {
+                            var rawJson = result.Data is string s ? s : JsonSerializer.Serialize(result.Data);
+                            var shaped = _resultStore.ShapeAndStore(rawJson);
+                            if (shaped.WasShrunk)
+                            {
+                                result.Data = shaped.Json;
+                            }
+                        }
+                        catch
+                        {
+                            // Keep unshaped payload if serialization fails
+                        }
+                    }
+
                     var executionTime = (DateTime.UtcNow - startTime).TotalMilliseconds;
                     results[toolCall.Name] = result;
 
-                    _toolUsageLog.Add(new ToolUsage
+                    toolUsageLog.Add(new ToolUsage
                     {
                         ToolName = toolCall.Name,
                         Parameters = toolCall.Parameters,
@@ -330,7 +350,7 @@ Respond with a JSON object of tools to use:
                         Error = ex.Message
                     };
 
-                    _toolUsageLog.Add(new ToolUsage
+                    toolUsageLog.Add(new ToolUsage
                     {
                         ToolName = toolCall.Name,
                         Parameters = toolCall.Parameters,

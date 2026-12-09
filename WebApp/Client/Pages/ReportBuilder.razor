@@ -1,0 +1,126 @@
+@page "/report-builder"
+@implements IDisposable
+@inject TerminalShellState ShellState
+
+<PageTitle>FeenQR — Report Builder</PageTitle>
+
+<div style="padding: 12px 16px; color: var(--feen-text, #e6edf3);">
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--feen-border, rgba(242,242,242,0.14)); border-radius: 6px; background: var(--feen-surface, #161b22); margin-bottom: 12px;">
+        <span style="font-weight: 700; font-size: 13px;">REPORT BUILDER</span>
+        <input @bind="Inbox.Title"
+               style="min-width: 260px; padding: 3px 8px; font-size: 12px; border-radius: 4px; border: 1px solid var(--feen-border, rgba(242,242,242,0.2)); background: var(--feen-bg, #0d1117); color: var(--feen-text, #e6edf3);" />
+
+        <button type="button" @onclick="@(() => Inbox.Undo())" disabled="@(!Inbox.CanUndo)"
+                style="padding: 3px 9px; font-size: 11px; border-radius: 4px; border: 1px solid var(--feen-border, rgba(242,242,242,0.2)); background: transparent; color: var(--feen-text, #e6edf3); cursor: pointer;">
+            Undo
+        </button>
+        <button type="button" @onclick="@(() => Inbox.Redo())" disabled="@(!Inbox.CanRedo)"
+                style="padding: 3px 9px; font-size: 11px; border-radius: 4px; border: 1px solid var(--feen-border, rgba(242,242,242,0.2)); background: transparent; color: var(--feen-text, #e6edf3); cursor: pointer;">
+            Redo
+        </button>
+        <button type="button" @onclick="AddCustomNoteBlock"
+                style="padding: 3px 10px; font-size: 11px; border-radius: 4px; border: none; background: #2563eb; color: #fff; font-weight: 600; cursor: pointer;">
+            + Add Commentary Block
+        </button>
+    </div>
+
+    @{
+        var missingVars = Inbox.FindUnresolvedVariables();
+    }
+    @if (missingVars.Count > 0)
+    {
+        <div style="padding: 8px 12px; margin-bottom: 10px; border-radius: 5px; border: 1px solid #F59E0B; color: #F59E0B; font-size: 12px;">
+            Unresolved template variables before export: @string.Join(", ", missingVars.Select(v => $"{{{{{v}}}}}"))
+        </div>
+    }
+
+    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+        <!-- Left: Captured Blocks & Template Variables -->
+        <div style="display: flex; flex-direction: column; gap: 10px;">
+            <div style="padding: 10px; border: 1px solid var(--feen-border, rgba(242,242,242,0.14)); border-radius: 6px; background: var(--feen-surface, #161b22);">
+                <div style="font-size: 11px; font-weight: 700; color: var(--feen-muted, #8b949e); margin-bottom: 6px;">TEMPLATE VARIABLES</div>
+                <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+                    @foreach (var key in Inbox.TemplateVariables.Keys.ToList())
+                    {
+                        var k = key;
+                        <label style="font-size: 11px; display: inline-flex; align-items: center; gap: 4px;">
+                            <span>@k:</span>
+                            <input value="@Inbox.TemplateVariables[k]"
+                                   @onchange="@(e => Inbox.TemplateVariables[k] = e.Value?.ToString() ?? string.Empty)"
+                                   style="width: 130px; padding: 2px 6px; font-size: 11px; border-radius: 3px; border: 1px solid var(--feen-border, rgba(242,242,242,0.2)); background: var(--feen-bg, #0d1117); color: var(--feen-text, #e6edf3);" />
+                        </label>
+                    }
+                </div>
+            </div>
+
+            @if (Inbox.Blocks.Count == 0)
+            {
+                <div style="padding: 20px; border: 1px dashed var(--feen-border, rgba(242,242,242,0.18)); border-radius: 6px; color: var(--feen-muted, #8b949e); font-size: 12px;">
+                    No captured blocks yet. Click <strong>+ Add to Report</strong> inside <a href="/backtest-workbench">Backtest Workbench</a> or add commentary above.
+                </div>
+            }
+            else
+            {
+                @foreach (var block in Inbox.Blocks)
+                {
+                    var b = block;
+                    <div style="padding: 10px; border: 1px solid var(--feen-border, rgba(242,242,242,0.14)); border-radius: 6px; background: var(--feen-surface, #161b22);">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                            <div>
+                                <strong style="font-size: 12px;">@b.Title</strong>
+                                <span style="font-size: 10px; color: var(--feen-muted, #8b949e); margin-left: 6px;">@b.SourcePanel</span>
+                            </div>
+                            <div style="display: flex; gap: 4px;">
+                                <button type="button" @onclick="@(() => Inbox.MoveBlock(b.Id, -1))" style="font-size: 10px; padding: 1px 5px; cursor: pointer;">↑</button>
+                                <button type="button" @onclick="@(() => Inbox.MoveBlock(b.Id, 1))" style="font-size: 10px; padding: 1px 5px; cursor: pointer;">↓</button>
+                                <button type="button" @onclick="@(() => Inbox.RemoveBlock(b.Id))" style="font-size: 10px; padding: 1px 5px; color: var(--feen-status-err, #EF4444); cursor: pointer;">×</button>
+                            </div>
+                        </div>
+                        @if (b.Metrics.Count > 0)
+                        {
+                            <div style="display: flex; flex-wrap: wrap; gap: 8px; font-size: 11px;">
+                                @foreach (var kv in b.Metrics)
+                                {
+                                    <span><span style="color: var(--feen-muted, #8b949e);">@kv.Key:</span> <strong>@kv.Value</strong></span>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+            }
+        </div>
+
+        <!-- Right: Live Synthesized Markdown Preview -->
+        <div style="padding: 12px; border: 1px solid var(--feen-border, rgba(242,242,242,0.14)); border-radius: 6px; background: var(--feen-bg, #0d1117);">
+            <div style="font-size: 11px; font-weight: 700; color: var(--feen-muted, #8b949e); margin-bottom: 8px;">SYNTHESIZED REPORT PREVIEW (MARKDOWN)</div>
+            <pre style="white-space: pre-wrap; font-size: 12px; line-height: 1.5; margin: 0; color: var(--feen-text, #e6edf3);">@Inbox.ExportMarkdown()</pre>
+        </div>
+    </div>
+</div>
+
+@code {
+    private ReportInboxState Inbox => ShellState.ReportInbox;
+
+    protected override void OnInitialized()
+    {
+        Inbox.OnChanged += HandleChange;
+    }
+
+    private void HandleChange() => InvokeAsync(StateHasChanged);
+
+    private void AddCustomNoteBlock()
+    {
+        Inbox.AddBlock(new ReportBlock(
+            Id: string.Empty,
+            SourcePanel: "AnalystDesk",
+            Title: "Desk Thesis ({{horizon}})",
+            InputEcho: "Author={{analyst}}",
+            Metrics: new Dictionary<string, string>(),
+            NarrativeMarkdown: "Key risk/reward drivers and regime positioning summary."));
+    }
+
+    public void Dispose()
+    {
+        Inbox.OnChanged -= HandleChange;
+    }
+}

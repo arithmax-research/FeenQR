@@ -69,6 +69,32 @@ public sealed class GlobalIntelController : ControllerBase
         }
     }
 
+    [HttpGet("global-macro-map")]
+    public async Task<IActionResult> GetGlobalMacroMap(CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _engine.GetGlobalMacroMapAsync(ct));
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    [HttpGet("country/{iso2}")]
+    public async Task<IActionResult> GetCountryDossier(string iso2, [FromQuery] string? name = null, CancellationToken ct = default)
+    {
+        try
+        {
+            return Ok(await _engine.GetCountryDossierAsync(iso2, name, ct));
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
     [HttpGet("ofac/search")]
     public async Task<IActionResult> SearchOfac(
         [FromQuery] string? q = null,
