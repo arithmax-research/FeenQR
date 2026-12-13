@@ -1,0 +1,38 @@
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
+
+<div class="feen-data-widget" style="padding: 16px;">
+    @if (!string.IsNullOrEmpty(Title))
+    {
+        <div class="widget-header">
+            <h3><i class="@IconClass"></i> @Title</h3>
+            @if (!string.IsNullOrEmpty(Subtitle))
+            {
+                <p>@Subtitle</p>
+            }
+        </div>
+    }
+    <div id="@_containerId" style="width: 100%; height: @(HeightPx)px; border-radius: 8px; overflow: hidden; background: radial-gradient(circle at center, #0f172a 0%, #020617 100%);"></div>
+</div>
+
+@code {
+    public sealed record GlobePoint(double Lat, double Lng, string Label, string? Detail = null, string Color = "#38bdf8", double Radius = 0.45);
+    public sealed record GlobeArc(double StartLat, double StartLng, double EndLat, double EndLng);
+
+    [Parameter] public string Title { get; set; } = "Global View";
+    [Parameter] public string Subtitle { get; set; } = string.Empty;
+    [Parameter] public string IconClass { get; set; } = "fas fa-globe";
+    [Parameter] public int HeightPx { get; set; } = 380;
+    [Parameter] public IReadOnlyList<GlobePoint> Points { get; set; } = Array.Empty<GlobePoint>();
+    [Parameter] public IReadOnlyList<GlobeArc> Arcs { get; set; } = Array.Empty<GlobeArc>();
+
+    private readonly string _containerId = $"feen-globe-{Guid.NewGuid():N}";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await JS.InvokeVoidAsync("feenqrGlobe.render", _containerId, Points, Arcs);
+        }
+    }
+}

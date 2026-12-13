@@ -1,0 +1,125 @@
+@using System.Net.Http
+@using System.Text.Json
+@inject HttpClient Http
+@inject ILogger<EconomicProviderWidget> Logger
+
+<div class="feen-data-widget">
+    <div class="widget-header">
+        <h3><i class="@IconClass"></i> @Title</h3>
+        <p>@Subtitle</p>
+    </div>
+
+    <div class="widget-controls">
+        <div class="control-group">
+            <label>Quick Access:</label>
+            <button class="btn btn-primary" @onclick="LoadPopularIndicators">
+                <i class="fas fa-star"></i> Popular Indicators
+            </button>
+        </div>
+
+        <div class="control-group">
+            <label>Search:</label>
+            <input type="text" class="form-control" @bind="searchQuery" placeholder="@SearchPlaceholder" />
+            <button class="btn btn-success" @onclick="SearchProvider">
+                <i class="fas fa-search"></i> Search
+            </button>
+        </div>
+
+        <div class="control-group">
+            <label>@PrimaryLabel:</label>
+            <input type="text" class="form-control" @bind="primaryInput" placeholder="@PrimaryPlaceholder" />
+            <label>@SecondaryLabel:</label>
+            <input type="text" class="form-control" @bind="secondaryInput" placeholder="@SecondaryPlaceholder" />
+            <button class="btn btn-info" @onclick="LoadSeries">
+                <i class="fas fa-download"></i> Load Data
+            </button>
+        </div>
+    </div>
+
+    @if (isLoading)
+    {
+        <div class="loading-spinner">
+            <i class="fas fa-spinner fa-spin"></i> Loading @Title data...
+        </div>
+    }
+    else if (errorMessage != null)
+    {
+        <div class="alert alert-danger">
+            <i class="fas fa-exclamation-triangle"></i> @errorMessage
+        </div>
+    }
+    else if (responseData != null)
+    {
+        <div class="data-display">
+            <h4>@(responseData.Value.TryGetProperty("source", out var src) ? src.GetString() : Title) Data</h4>
+            @if (chartLabels.Count > 1)
+            {
+                <TimeSeriesChart Title="@Title" Labels="@chartLabels" Values="@chartValues" />
+            }
+            <details>
+                <summary style="cursor: pointer; color: #94a3b8; margin-bottom: 8px;">View Raw JSON</summary>
+                <pre>@JsonSerializer.Serialize(responseData.Value, IndentedJson)</pre>
+            </details>
+        </div>
+    }
+</div>
+
+@code {
+    private static readonly JsonSerializerOptions IndentedJson = new() { WriteIndented = true };
+
+    [Parameter, EditorRequired] public string ProviderSlug { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public string Subtitle { get; set; } = string.Empty;
+    [Parameter] public string IconClass { get; set; } = "fas fa-chart-line";
+    [Parameter] public string SearchPlaceholder { get; set; } = "Search data...";
+    [Parameter] public string PrimaryLabel { get; set; } = "Dataset";
+    [Parameter] public string PrimaryPlaceholder { get; set; } = "e.g., QNA";
+    [Parameter] public string SecondaryLabel { get; set; } = "Filter";
+    [Parameter] public string SecondaryPlaceholder { get; set; } = "e.g., USA";
+    [Parameter] public string SeriesEndpointFormat { get; set; } = "/api/EconomicData/{0}/data?dataset={1}&filter={2}";
+
+    private string searchQuery = string.Empty;
+    private string primaryInput = string.Empty;
+    private string secondaryInput = string.Empty;
+    private bool isLoading;
+    private string? errorMessage;
+    private JsonElement? responseData;
+    private List<string> chartLabels = new();
+    private List<double> chartValues = new();
+
+    private Task LoadPopularIndicators() =>
+        FetchAsync($"/api/EconomicData/{ProviderSlug}/popular", "Error loading popular indicators");
+
+    private Task SearchProvider() =>
+        string.IsNullOrWhiteSpace(searchQuery)
+            ? Task.CompletedTask
+            : FetchAsync($"/api/EconomicData/{ProviderSlug}/search?query={Uri.EscapeDataString(searchQuery)}", "Error searching data");
+
+    private Task LoadSeries() =>
+        string.IsNullOrWhiteSpace(primaryInput)
+            ? Task.CompletedTask
+            : FetchAsync(
+                string.Format(SeriesEndpointFormat, ProviderSlug, Uri.EscapeDataString(primaryInput), Uri.EscapeDataString(secondaryInput)),
+                "Error loading series");
+
+    private async Task FetchAsync(string url, string logPrefix)
+    {
+        isLoading = true;
+        errorMessage = null;
+        try
+        {
+            var json = await Http.GetStringAsync(url);
+            responseData = JsonSerializer.Deserialize<JsonElement>(json);
+            (chartLabels, chartValues) = Client.Utils.JsonSeriesExtractor.Extract(responseData.Value);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "{LogPrefix} for {Provider}", logPrefix, ProviderSlug);
+            errorMessage = $"{logPrefix}: {ex.Message}";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+}

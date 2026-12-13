@@ -1,0 +1,34 @@
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<div class="feen-chart-container" style="position: relative; height: @(HeightPx)px; width: 100%; margin: 12px 0;">
+    <canvas id="@_canvasId"></canvas>
+</div>
+
+@code {
+    [Parameter] public string Title { get; set; } = "Series";
+    [Parameter] public IReadOnlyList<string> Labels { get; set; } = Array.Empty<string>();
+    [Parameter] public IReadOnlyList<double> Values { get; set; } = Array.Empty<double>();
+    [Parameter] public string Color { get; set; } = "#38bdf8";
+    [Parameter] public int HeightPx { get; set; } = 260;
+
+    private readonly string _canvasId = $"feen-chart-{Guid.NewGuid():N}";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Labels.Count > 0 && Values.Count > 0)
+        {
+            await JS.InvokeVoidAsync("feenqrCharts.renderTimeSeries", _canvasId, Title, Labels, Values, Color);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("feenqrCharts.destroy", _canvasId);
+        }
+        catch (JSDisconnectedException) { }
+    }
+}

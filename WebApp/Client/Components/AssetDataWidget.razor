@@ -1,0 +1,129 @@
+@using System.Net.Http
+@using System.Text.Json
+@inject HttpClient Http
+@inject ILogger<AssetDataWidget> Logger
+
+<div class="feen-data-widget">
+    <div class="widget-header">
+        <h3><i class="@IconClass"></i> @Title</h3>
+        <p>@Subtitle</p>
+    </div>
+
+    <div class="widget-controls">
+        <div class="control-group">
+            <label>@SelectLabel:</label>
+            <select class="form-control" @bind="selectedSymbol">
+                @foreach (var option in PresetOptions)
+                {
+                    <option value="@option.Value">@option.Label</option>
+                }
+            </select>
+            <button class="btn btn-primary" @onclick="LoadSelected">
+                <i class="fas fa-download"></i> Load Data
+            </button>
+        </div>
+
+        <div class="control-group">
+            <label>@CustomLabel:</label>
+            <input type="text" class="form-control" @bind="customSymbol" placeholder="@CustomPlaceholder" />
+            <button class="btn btn-info" @onclick="LoadCustom">
+                <i class="fas fa-search"></i> Search
+            </button>
+        </div>
+    </div>
+
+    @if (isLoading)
+    {
+        <div class="loading-spinner">
+            <i class="fas fa-spinner fa-spin"></i> Loading @Title data...
+        </div>
+    }
+    else if (errorMessage != null)
+    {
+        <div class="alert alert-danger">
+            <i class="fas fa-exclamation-triangle"></i> @errorMessage
+        </div>
+    }
+    else if (responseData != null)
+    {
+        <div class="data-display">
+            <h4>@Title: @activeSymbol</h4>
+            @if (chartLabels.Count > 1)
+            {
+                <TimeSeriesChart Title="@($"{Title} ({activeSymbol})")" Labels="@chartLabels" Values="@chartValues" />
+            }
+            <details>
+                <summary style="cursor: pointer; color: #94a3b8; margin-bottom: 8px;">View Raw JSON</summary>
+                <pre>@JsonSerializer.Serialize(responseData.Value, IndentedJson)</pre>
+            </details>
+        </div>
+    }
+
+    @if (InfoContent is not null)
+    {
+        <div class="info-panel">
+            @InfoContent
+        </div>
+    }
+</div>
+
+@code {
+    public sealed record PresetOption(string Value, string Label);
+
+    private static readonly JsonSerializerOptions IndentedJson = new() { WriteIndented = true };
+
+    [Parameter, EditorRequired] public string EndpointFormat { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public string Subtitle { get; set; } = string.Empty;
+    [Parameter] public string IconClass { get; set; } = "fas fa-chart-line";
+    [Parameter] public string SelectLabel { get; set; } = "Symbol";
+    [Parameter] public string CustomLabel { get; set; } = "Custom Symbol";
+    [Parameter] public string CustomPlaceholder { get; set; } = "Enter symbol...";
+    [Parameter] public IReadOnlyList<PresetOption> PresetOptions { get; set; } = Array.Empty<PresetOption>();
+    [Parameter] public string DefaultSymbol { get; set; } = string.Empty;
+    [Parameter] public RenderFragment? InfoContent { get; set; }
+
+    private string selectedSymbol = string.Empty;
+    private string customSymbol = string.Empty;
+    private string activeSymbol = string.Empty;
+    private bool isLoading;
+    private string? errorMessage;
+    private JsonElement? responseData;
+    private List<string> chartLabels = new();
+    private List<double> chartValues = new();
+
+    protected override void OnInitialized()
+    {
+        selectedSymbol = !string.IsNullOrEmpty(DefaultSymbol)
+            ? DefaultSymbol
+            : PresetOptions.FirstOrDefault()?.Value ?? string.Empty;
+    }
+
+    private Task LoadSelected() => FetchSymbolAsync(selectedSymbol);
+
+    private Task LoadCustom() =>
+        string.IsNullOrWhiteSpace(customSymbol) ? Task.CompletedTask : FetchSymbolAsync(customSymbol.Trim());
+
+    private async Task FetchSymbolAsync(string symbol)
+    {
+        isLoading = true;
+        errorMessage = null;
+        activeSymbol = symbol;
+        try
+        {
+            var url = string.Format(EndpointFormat, Uri.EscapeDataString(symbol));
+            var json = await Http.GetStringAsync(url);
+            responseData = JsonSerializer.Deserialize<JsonElement>(json);
+            (chartLabels, chartValues) = Client.Utils.JsonSeriesExtractor.Extract(responseData.Value);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "Error loading {Title} data for {Symbol}", Title, symbol);
+            errorMessage = $"Error loading data: {ex.Message}";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+}

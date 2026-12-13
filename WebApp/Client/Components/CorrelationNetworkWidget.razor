@@ -1,0 +1,34 @@
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
+
+<div class="feen-data-widget" style="padding: 16px;">
+    <div class="widget-header">
+        <h3><i class="fas fa-project-diagram"></i> @Title</h3>
+        @if (!string.IsNullOrEmpty(Subtitle))
+        {
+            <p>@Subtitle</p>
+        }
+    </div>
+    <canvas id="@_canvasId" style="width: 100%; height: @(HeightPx)px; display: block;"></canvas>
+</div>
+
+@code {
+    public sealed record NetworkNode(string Id, string Label);
+    public sealed record NetworkLink(string Source, string Target, double Value);
+
+    [Parameter] public string Title { get; set; } = "Correlation Network";
+    [Parameter] public string Subtitle { get; set; } = "Asset & factor relationship graph";
+    [Parameter] public int HeightPx { get; set; } = 340;
+    [Parameter] public IReadOnlyList<NetworkNode> Nodes { get; set; } = Array.Empty<NetworkNode>();
+    [Parameter] public IReadOnlyList<NetworkLink> Links { get; set; } = Array.Empty<NetworkLink>();
+
+    private readonly string _canvasId = $"feen-net-{Guid.NewGuid():N}";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (Nodes.Count > 0)
+        {
+            await JS.InvokeVoidAsync("feenqrCharts.renderNetworkGraph", _canvasId, Nodes, Links);
+        }
+    }
+}
