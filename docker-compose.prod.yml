@@ -1,0 +1,92 @@
+# Production overrides for docker-compose.yml
+# Mounts Azure Files share for persistence
+# Adds Caddy reverse proxy with auto HTTPS
+
+services:
+  feenqr-web:
+    volumes:
+      - type: bind
+        source: /mnt/feenqr-data/logs
+        target: /app/logs
+      - type: bind
+        source: /mnt/feenqr-data/uploads
+        target: /app/uploads
+      - type: bind
+        source: /mnt/feenqr-data/cache
+        target: /app/logs/dp-keys
+      - type: bind
+        source: ./caddy/Caddyfile
+        target: /etc/caddy/Caddyfile
+        read_only: true
+    environment:
+      # Use Azure Files mount for Qdrant storage
+      QDRANT_STORAGE_PATH: /qdrant/storage
+      # Production settings
+      ASPNETCORE_ENVIRONMENT: Production
+      DOTNET_GCServer: 1
+      DOTNET_GCConcurrent: 1
+    deploy:
+      resources:
+        limits:
+          cpus: '0.9'
+          memory: 900M
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  qdrant:
+    volumes:
+      - type: bind
+        source: /mnt/feenqr-data/qdrant_storage
+        target: /qdrant/storage
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 256M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  caddy:
+    image: caddy:2.8-alpine
+    container_name: feenqr-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - type: bind
+        source: ./caddy/Caddyfile
+        target: /etc/caddy/Caddyfile
+        read_only: true
+      - type: bind
+        source: /mnt/feenqr-data/caddy
+        target: /data
+      - type: bind
+        source: /mnt/feenqr-data/caddy
+        target: /config
+    depends_on:
+      - feenqr-web
+    networks:
+      - default
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  default:
+    name: feenqr_default
+    external: false
