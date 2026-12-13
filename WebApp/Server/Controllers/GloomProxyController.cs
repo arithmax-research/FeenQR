@@ -4569,4 +4569,27 @@ public class GloomProxyController : ControllerBase
             _ => ("1y", normInterval ?? "1d")
         };
     }
+
+    // ── Cloud / Team / Sync Stubs (silence 404 polling from embedded terminal UI) ──
+    [HttpGet("/api/teams")]
+    [HttpGet("/api/teams/invitations")]
+    [HttpGet("/api/teams/notifications")]
+    [HttpGet("/api/theses")]
+    [HttpGet("/api/cloud/perps/board")]
+    public IActionResult GetEmptyListStub() => Ok(Array.Empty<object>());
+
+    [HttpGet("/api/sync/snapshot")]
+    public IActionResult GetSyncSnapshotStub() => Ok(new { snapshot = (object?)null, version = 0 });
+
+    [HttpGet("/api/account/cloud")]
+    public IActionResult GetAccountCloudStub() => Ok(new { plan = "local", active = false });
+
+    [HttpGet("/api/account/profile")]
+    public IActionResult GetAccountProfileStub() => Ok(new { id = "local", name = "Local User" });
+
+    [HttpGet("/api/cloud/perps/equity/{symbol}")]
+    public IActionResult GetPerpsEquityStub(string symbol) => Ok(new { symbol, available = false });
+
+    [HttpGet("/api/cloud/iv/implied-correlation")]
+    public IActionResult GetImpliedCorrelationStub() => Ok(new { data = Array.Empty<object>() });
 }
