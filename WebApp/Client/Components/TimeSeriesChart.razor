@@ -11,7 +11,7 @@
     [Parameter] public IReadOnlyList<string> Labels { get; set; } = Array.Empty<string>();
     [Parameter] public IReadOnlyList<double> Values { get; set; } = Array.Empty<double>();
     [Parameter] public string Color { get; set; } = "#38bdf8";
-    [Parameter] public int HeightPx { get; set; } = 260;
+    [Parameter] public int HeightPx { get; set; } = 360;
 
     private readonly string _canvasId = $"feen-chart-{Guid.NewGuid():N}";
 
