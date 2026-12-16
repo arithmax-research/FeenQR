@@ -21,6 +21,12 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Ensure appsettings.json exists for Docker build
+        run: |
+          if [ ! -f appsettings.json ]; then
+            echo '{}' > appsettings.json
+          fi
+
       - uses: docker/build-push-action@v6
         with:
           context: .
