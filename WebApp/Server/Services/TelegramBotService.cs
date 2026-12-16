@@ -21,7 +21,7 @@ namespace Server.Services
         private readonly ILogger<TelegramBotService> _logger;
         private readonly IConfiguration _configuration;
         private readonly IServiceProvider _serviceProvider;
-        private readonly TelegramBotClient _botClient;
+        private readonly TelegramBotClient? _botClient;
         private readonly ReceiverOptions _receiverOptions;
         private string? _botUsername;
         private CancellationTokenSource? _receiverCts;
@@ -35,10 +35,13 @@ namespace Server.Services
             _configuration = configuration;
             _serviceProvider = serviceProvider;
 
+            var enabled = _configuration.GetValue("Telegram:Enabled", true);
             var botToken = _configuration["Telegram:BotToken"];
-            if (string.IsNullOrEmpty(botToken))
+            if (!enabled || string.IsNullOrWhiteSpace(botToken))
             {
-                throw new InvalidOperationException("Telegram Bot Token is not configured. Please add 'Telegram:BotToken' to appsettings.json");
+                _logger.LogWarning("Telegram Bot Service disabled (Telegram:Enabled={Enabled}, BotToken configured={HasToken})", enabled, !string.IsNullOrWhiteSpace(botToken));
+                _receiverOptions = new ReceiverOptions();
+                return;
             }
 
             var telegramHandler = new SocketsHttpHandler
@@ -68,6 +71,11 @@ namespace Server.Services
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
+            if (_botClient == null)
+            {
+                return;
+            }
+
             _logger.LogInformation("Starting Telegram Bot Service...");
 
             const int maxStartupAttempts = 5;
