@@ -2891,20 +2891,27 @@ public class GloomProxyController : ControllerBase
         var targets = request?.Targets ?? new List<MarketBatchTarget>();
         var items = new object[targets.Count];
 
-        await Parallel.ForEachAsync(
-            targets.Select((t, i) => (Target: t, Index: i)),
-            new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct },
-            async (entry, token) =>
-            {
-                var payload = await BuildFinancialsPayloadAsync(entry.Target.Symbol, entry.Target.Exchange, token);
-                items[entry.Index] = new
+        try
+        {
+            await Parallel.ForEachAsync(
+                targets.Select((t, i) => (Target: t, Index: i)),
+                new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct },
+                async (entry, token) =>
                 {
-                    symbol = entry.Target.Symbol,
-                    exchange = entry.Target.Exchange ?? string.Empty,
-                    status = payload != null ? "success" : "empty",
-                    data = payload
-                };
-            });
+                    var payload = await BuildFinancialsPayloadAsync(entry.Target.Symbol, entry.Target.Exchange, token);
+                    items[entry.Index] = new
+                    {
+                        symbol = entry.Target.Symbol,
+                        exchange = entry.Target.Exchange ?? string.Empty,
+                        status = payload != null ? "success" : "empty",
+                        data = payload
+                    };
+                });
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return StatusCode(499);
+        }
 
         return Ok(new { status = "success", data = new { items } });
     }

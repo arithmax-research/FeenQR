@@ -1,14 +1,14 @@
 # FeenQR Deployment Makefile
 # Usage: make <target>
 # GitHub Actions → Hetzner (Production): https://feenqr.arithmaxresearch.tech/
-# Local manual → Azure (Dev): https://feenqr.misango.me/
+# Local manual → Azure (Dev): https://feenqr.arithmaxresearch.tech/
 
 # ─── Azure Configuration (Dev - Manual) ──────────────────────────────────────────
 AZURE_RESOURCE_GROUP ?= feenqr-rg
 AZURE_LOCATION ?= southafricanorth
 AZURE_VM_SIZE ?= Standard_B2ts_v2
 AZURE_NAME_PREFIX ?= feenqr-dev
-AZURE_DOMAIN ?= feenqr.misango.me
+AZURE_DOMAIN ?= feenqr.arithmaxresearch.tech
 AZURE_SSH_KEY ?= ~/.ssh/id_ed25519
 AZURE_ADMIN_USER ?= azureuser
 
@@ -38,7 +38,7 @@ help: ## Show this help
 	@echo ""
 	@echo "Local Manual (Dev/Testing):"
 	@echo "  🧪 Deploy to Azure: make deploy-azure"
-	@echo "  🌐 Dev: https://feenqr.misango.me/"
+	@echo "  🌐 Dev: https://feenqr.arithmaxresearch.tech/"
 	@echo ""
 	@echo "Targets:"
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-25s\033[0m %s\n", $$1, $$2}'

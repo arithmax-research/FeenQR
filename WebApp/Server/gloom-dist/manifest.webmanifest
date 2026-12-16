@@ -9,7 +9,7 @@
   "icons": [
     {
       "src": "/app-icon-256.png",
-      "sizes": "1080x1080",
+      "sizes": "256x256",
       "type": "image/png"
     },
     {

@@ -32,8 +32,11 @@ public class AchestService
     /// </summary>
     private readonly Dictionary<string, CachedEulerpoolResult> _eulerpoolCache = new();
 
-    /// <summary>Duration to keep a successful Eulerpool result in cache (5 seconds).</summary>
-    internal static readonly TimeSpan EulerpoolCacheTtl = TimeSpan.FromSeconds(5);
+    /// <summary>Duration to keep a successful Eulerpool result in cache (5 minutes).</summary>
+    internal static readonly TimeSpan EulerpoolCacheTtl = TimeSpan.FromMinutes(5);
+
+    /// <summary>Duration to negative-cache a failed Eulerpool request (60 seconds).</summary>
+    internal static readonly TimeSpan EulerpoolNegativeCacheTtl = TimeSpan.FromSeconds(60);
 
     public AchestService(AchestClient client, ILogger<AchestService> logger)
     {
@@ -416,17 +419,14 @@ public class AchestService
                 _inflightEulerpool.Remove(path);
             }
 
-            // Populate the short-term cache on success.
-            if (result != null)
+            // Populate the cache (including negative-caching failures for 60s to avoid hammering failing endpoints).
+            lock (_eulerpoolCache)
             {
-                lock (_eulerpoolCache)
+                _eulerpoolCache[path] = new CachedEulerpoolResult
                 {
-                    _eulerpoolCache[path] = new CachedEulerpoolResult
-                    {
-                        Result = result,
-                        FetchedAt = DateTime.UtcNow,
-                    };
-                }
+                    Result = result,
+                    FetchedAt = DateTime.UtcNow,
+                };
             }
         }
     }
@@ -672,7 +672,7 @@ internal class CachedEulerpoolResult
 {
     public System.Text.Json.JsonElement? Result { get; set; }
     public DateTime FetchedAt { get; set; }
-    public bool IsExpired => DateTime.UtcNow - FetchedAt >= AchestService.EulerpoolCacheTtl;
+    public bool IsExpired => DateTime.UtcNow - FetchedAt >= (Result == null ? AchestService.EulerpoolNegativeCacheTtl : AchestService.EulerpoolCacheTtl);
 }
 
 /// <summary>Analyst consensus recommendation &amp; price targets from achest.</summary>

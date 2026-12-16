@@ -23,11 +23,11 @@ namespace QuantResearchAgent.Services;
 ///   GET  /v1/eulerpool/{...}   (generic passthrough for extended research data)
 ///
 /// Configuration (appsettings.json → "Achest"):
-///   { "BaseUrl": "https://achestv2.misango.me", "Token": "&lt;DATA_API_TOKEN&gt;" }
+///   { "BaseUrl": "https://achestv2.arithmaxresearch.tech", "Token": "&lt;DATA_API_TOKEN&gt;" }
 /// </summary>
 public class AchestClient : IDisposable
 {
-    public const string DefaultBaseUrl = "https://achestv2.misango.me";
+    public const string DefaultBaseUrl = "https://achestv2.arithmaxresearch.tech";
 
     private readonly ILogger<AchestClient> _logger;
     private readonly HttpClient _http;
