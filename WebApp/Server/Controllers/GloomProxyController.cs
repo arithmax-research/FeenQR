@@ -4586,7 +4586,10 @@ public class GloomProxyController : ControllerBase
     public IActionResult GetEmptyListStub() => Ok(Array.Empty<object>());
 
     [HttpGet("/api/sync/snapshot")]
-    public IActionResult GetSyncSnapshotStub() => Ok(new { snapshot = (object?)null, version = 0 });
+    public IActionResult GetSyncSnapshotStub() => Ok(new { snapshot = (object?)null, revision = 0, version = 0 });
+
+    [HttpPut("/api/sync/snapshot")]
+    public IActionResult PutSyncSnapshotStub() => Ok(new { revision = 1, updatedAt = DateTimeOffset.UtcNow });
 
     [HttpGet("/api/account/cloud")]
     public IActionResult GetAccountCloudStub() => Ok(new { plan = "local", active = false });

@@ -690,11 +690,57 @@ app.UseStaticFiles(new StaticFileOptions
 });
 
 app.UseCors("AllowBlazorWasm");
+app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
 app.UseRouting();
 
 // API routes must come BEFORE the fallback
 app.MapControllers();
 app.MapHub<Server.Hubs.DataHubSignalR>("/hubs/datahub");
+
+// FeenQR Cloud Stream WebSocket endpoint (keeps terminal stream connected and responds to heartbeats)
+app.Map("/api/cloud/ws", async context =>
+{
+    if (!context.WebSockets.IsWebSocketRequest)
+    {
+        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+        return;
+    }
+
+    using var webSocket = await context.WebSockets.AcceptWebSocketAsync();
+    var buffer = new byte[4096];
+    var pongBytes = System.Text.Encoding.UTF8.GetBytes("{\"type\":\"pong\"}");
+
+    try
+    {
+        while (webSocket.State == System.Net.WebSockets.WebSocketState.Open && !context.RequestAborted.IsCancellationRequested)
+        {
+            var result = await webSocket.ReceiveAsync(new ArraySegment<byte>(buffer), context.RequestAborted);
+            if (result.MessageType == System.Net.WebSockets.WebSocketMessageType.Close)
+            {
+                await webSocket.CloseAsync(
+                    System.Net.WebSockets.WebSocketCloseStatus.NormalClosure,
+                    "Closed",
+                    CancellationToken.None);
+                break;
+            }
+
+            if (result.MessageType == System.Net.WebSockets.WebSocketMessageType.Text && result.Count > 0)
+            {
+                var msg = System.Text.Encoding.UTF8.GetString(buffer, 0, result.Count);
+                if (msg.Contains("\"ping\"", StringComparison.OrdinalIgnoreCase))
+                {
+                    await webSocket.SendAsync(
+                        new ArraySegment<byte>(pongBytes),
+                        System.Net.WebSockets.WebSocketMessageType.Text,
+                        endOfMessage: true,
+                        cancellationToken: context.RequestAborted);
+                }
+            }
+        }
+    }
+    catch (OperationCanceledException) { }
+    catch (System.Net.WebSockets.WebSocketException) { }
+});
 
 // Never return HTML for unknown /api/* routes (prevents "Unexpected token '<'" in frontend)
 app.Map("/api/{**slug}", () => Results.NotFound(new { error = "API endpoint not found" }));
