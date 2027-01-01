@@ -100,6 +100,8 @@ namespace QuantResearchAgent.Controllers
             if (string.IsNullOrWhiteSpace(request.Url))
                 return BadRequest("URL is required");
 
+            var __e = await global::Server.Services.OutboundUrlGuard.ValidatePublicUrlAsync(request.Url);
+            if (__e != null) return BadRequest(__e);
             try
             {
                 var content = await _pipelineService.ScrapeArticleAsync(request.Url);

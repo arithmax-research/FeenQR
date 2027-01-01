@@ -321,10 +321,41 @@ except Exception:
     np = None
 
 ALLOWED_MODULES = {
-    "math", "statistics", "numpy", "pandas", "scipy", "scipy.stats",
+    "math", "statistics", "numpy", "pandas", "scipy", "scipy.stats", "scipy.optimize", "scipy.linalg",
     "datetime", "collections", "itertools", "functools", "json", "re",
     "decimal", "fractions", "random", "bisect", "heapq"
 }
+
+
+def _module_allowed(name):
+    # Exact module names only: submodules such as numpy.ctypeslib / numpy.f2py / pandas.io are NOT allowed.
+    return name in ALLOWED_MODULES or name in ("numpy.random", "numpy.linalg", "pandas.core")
+
+
+def _apply_limits():
+    try:
+        import resource
+        resource.setrlimit(resource.RLIMIT_AS, (768 * 1024 * 1024, 768 * 1024 * 1024))
+        resource.setrlimit(resource.RLIMIT_CPU, (20, 20))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (16 * 1024 * 1024, 16 * 1024 * 1024))
+    except Exception:
+        pass
+
+
+def _strip_io(mod, names):
+    for n in names:
+        if mod is not None and hasattr(mod, n):
+            try:
+                setattr(mod, n, None)
+            except Exception:
+                pass
+
+
+NUMPY_IO = ["fromfile", "loadtxt", "genfromtxt", "save", "savez", "savez_compressed", "load", "memmap", "savetxt", "tofile", "fromregex"]
+PANDAS_IO = ["read_csv", "read_table", "read_fwf", "read_json", "read_html", "read_xml", "read_clipboard", "read_excel",
+             "read_hdf", "read_feather", "read_parquet", "read_orc", "read_sas", "read_spss", "read_sql", "read_sql_query",
+             "read_sql_table", "read_gbq", "read_stata", "read_pickle"]
+PANDAS_FRAME_IO = ["to_csv", "to_pickle", "to_parquet", "to_hdf", "to_sql", "to_json", "to_excel", "to_feather", "to_stata", "to_clipboard", "to_xml", "to_html", "to_orc", "to_gbq"]
 
 BANNED_CALLS = {
     "open", "eval", "exec", "compile", "__import__", "input", "breakpoint",
@@ -346,15 +377,15 @@ def validate_ast(source: str) -> None:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 root = alias.name.split(".")[0]
-                if alias.name not in ALLOWED_MODULES and root not in ALLOWED_MODULES:
+                if not _module_allowed(alias.name):
                     raise PermissionError(f"Import '{alias.name}' is not allowed in the BQuant sandbox.")
         elif isinstance(node, ast.ImportFrom):
             mod = node.module or ""
             root = mod.split(".")[0]
-            if mod not in ALLOWED_MODULES and root not in ALLOWED_MODULES:
+            if not _module_allowed(mod):
                 raise PermissionError(f"Import from '{mod}' is not allowed in the BQuant sandbox.")
         elif isinstance(node, ast.Attribute):
-            if node.attr in BANNED_ATTRS or (node.attr.startswith("__") and node.attr.endswith("__")):
+            if node.attr in BANNED_ATTRS or node.attr.startswith("_") or node.attr in ("format", "format_map", "ctypeslib", "f2py"):
                 raise PermissionError(f"Access to attribute '{node.attr}' is blocked in the BQuant sandbox.")
         elif isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name) and node.func.id in BANNED_CALLS:
@@ -362,8 +393,7 @@ def validate_ast(source: str) -> None:
 
 
 def _safe_import(name, globals=None, locals=None, fromlist=(), level=0):
-    root = name.split(".")[0]
-    if name not in ALLOWED_MODULES and root not in ALLOWED_MODULES:
+    if not _module_allowed(name):
         raise PermissionError(f"Import '{name}' is not allowed in the BQuant sandbox.")
     return __import__(name, globals, locals, fromlist, level)
 
@@ -534,7 +564,7 @@ def main():
     safe_builtins = {
         "abs": abs, "all": all, "any": any, "bool": bool, "complex": complex,
         "dict": dict, "divmod": divmod, "enumerate": enumerate, "filter": filter,
-        "float": float, "format": format, "frozenset": frozenset, "int": int,
+        "float": float, "frozenset": frozenset, "int": int,
         "isinstance": isinstance, "iter": iter, "len": len, "list": list,
         "map": map, "max": max, "min": min, "next": next, "pow": pow,
         "print": print, "range": range, "repr": repr, "reversed": reversed,
@@ -561,6 +591,16 @@ def main():
     if np is not None:
         env["np"] = np
         env["numpy"] = np
+
+    _apply_limits()
+    _strip_io(np, NUMPY_IO)
+    try:
+        import pandas as _pd
+        _strip_io(_pd, PANDAS_IO)
+        _strip_io(_pd.DataFrame, PANDAS_FRAME_IO)
+        _strip_io(_pd.Series, PANDAS_FRAME_IO)
+    except Exception:
+        pass
 
     try:
         validate_ast(source)

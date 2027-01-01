@@ -381,6 +381,8 @@ namespace Server.Controllers
                 }
                 correlationMatrix["portfolio"] = corrMatrix;
 
+                var safeSims = Math.Clamp(request.NumSimulations ?? 10000, 10, 20_000);
+                var safeHorizon = Math.Clamp(request.TimeHorizon ?? 252, 1, 1_260);
                 // Run simulation
                 var result = _monteCarloService.RunPortfolioSimulation(
                     weights,
@@ -388,8 +390,8 @@ namespace Server.Controllers
                     volatilities,
                     correlationMatrix,
                     totalValue,
-                    request.NumSimulations ?? 10000,
-                    request.TimeHorizon ?? 252 // Default 1 year
+                    safeSims,
+                    safeHorizon // Default 1 year
                 );
 
                 var response = new

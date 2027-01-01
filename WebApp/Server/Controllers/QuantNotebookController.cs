@@ -22,6 +22,22 @@ public sealed class QuantNotebookController : ControllerBase
         if (request == null || string.IsNullOrWhiteSpace(request.Code))
             return BadRequest(new { error = "Code is required." });
 
+        // Server-side Python execution is disabled by default; enable explicitly (and keep behind auth / loopback).
+        var cfg = HttpContext.RequestServices.GetRequiredService<IConfiguration>();
+        var enabled = cfg.GetValue<bool>("Notebook:EnableCodeExecution", false);
+        var remote = HttpContext.Connection.RemoteIpAddress;
+        var isLoopback = remote != null && System.Net.IPAddress.IsLoopback(remote);
+        if (!enabled && !isLoopback)
+            return StatusCode(403, new { error = "Notebook code execution is disabled." });
+        var apiKey = cfg["Auth:ApiKey"];
+        if (!string.IsNullOrEmpty(apiKey))
+        {
+            var supplied = Request.Headers["X-Api-Key"].ToString();
+            if (!System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                    System.Text.Encoding.UTF8.GetBytes(supplied), System.Text.Encoding.UTF8.GetBytes(apiKey)))
+                return Unauthorized(new { error = "API key required." });
+        }
+
         var result = await _notebookEngine.RunAsync(request, ct);
         return Ok(result);
     }
@@ -33,7 +49,6 @@ public sealed class QuantNotebookController : ControllerBase
         {
             notebooks = _store.ListNotebooks(),
             templates = _store.GetBuiltInTemplates(),
-            storeDirectory = _store.StoreDirectory,
         });
     }
 

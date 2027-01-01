@@ -320,10 +320,11 @@ public class StrategyBuilderController : ControllerBase
     [HttpPost("analyze-backtest-chat")]
     public async Task<IActionResult> AnalyzeBacktestChat([FromBody] BacktestAnalysisChatRequest request)
     {
-        if (string.IsNullOrWhiteSpace(request.BacktestOutputDirectory) || !Directory.Exists(request.BacktestOutputDirectory))
+        if (!TryResolveBacktestDir(request.BacktestOutputDirectory, out var safeDir))
         {
             return BadRequest(new { error = "Valid backtestOutputDirectory is required." });
         }
+        request.BacktestOutputDirectory = safeDir;
 
         var resultSnapshot = TryReadBacktestSnapshot(request.BacktestOutputDirectory);
         if (resultSnapshot is null)
@@ -377,10 +378,11 @@ Requirements:
     [HttpPost("backtest-summary")]
     public IActionResult GetBacktestSummary([FromBody] BacktestSummaryRequest request)
     {
-        if (string.IsNullOrWhiteSpace(request.BacktestOutputDirectory) || !Directory.Exists(request.BacktestOutputDirectory))
+        if (!TryResolveBacktestDir(request.BacktestOutputDirectory, out var safeSummaryDir))
         {
             return BadRequest(new { error = "Valid backtestOutputDirectory is required." });
         }
+        request.BacktestOutputDirectory = safeSummaryDir;
 
         try
         {
@@ -413,6 +415,24 @@ Requirements:
             _logger.LogError(ex, "Failed to read backtest summary from {Dir}", request.BacktestOutputDirectory);
             return StatusCode(500, new { error = $"Failed to read backtest summary: {ex.Message}" });
         }
+    }
+
+    /// <summary>Only allow directories strictly inside ./backtests (prevents arbitrary directory reads).</summary>
+    private static bool TryResolveBacktestDir(string? requested, out string resolved)
+    {
+        resolved = string.Empty;
+        if (string.IsNullOrWhiteSpace(requested)) return false;
+        try
+        {
+            var root = Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), "backtests"))
+                       .TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            var full = Path.GetFullPath(requested).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (!full.StartsWith(root, StringComparison.Ordinal) || full.Length == root.Length) return false;
+            if (!Directory.Exists(full)) return false;
+            resolved = full.TrimEnd(Path.DirectorySeparatorChar);
+            return true;
+        }
+        catch { return false; }
     }
 
     private static string? FindBacktestSummaryFile(string outputDirectory)

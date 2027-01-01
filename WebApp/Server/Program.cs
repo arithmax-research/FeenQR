@@ -85,9 +85,13 @@ builder.Services.AddOpenApi();
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowBlazorWasm",
-        policy => policy.AllowAnyOrigin()
-                       .AllowAnyMethod()
-                       .AllowAnyHeader());
+        policy =>
+        {
+            // Same-origin by default (Blazor WASM + Gloom are served by this host). Opt in to extra origins via Cors:AllowedOrigins.
+            var origins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? Array.Empty<string>();
+            if (origins.Length > 0)
+                policy.WithOrigins(origins).AllowAnyMethod().AllowAnyHeader();
+        });
 });
 
 // Register Semantic Kernel with OpenAI or DeepSeek
@@ -200,8 +204,8 @@ builder.Services.AddHttpClient().ConfigureHttpClientDefaults(http =>
         });
     }
     
-    // Increase timeout for long-running operations like video analysis
-    http.ConfigureHttpClient(client => client.Timeout = TimeSpan.FromMinutes(10));
+    // Bounded default timeout (2 min) so hung external endpoints don't pin sockets for 10 min
+    http.ConfigureHttpClient(client => client.Timeout = TimeSpan.FromMinutes(2));
 });
 builder.Services.AddSingleton<SqliteCacheStore>();
 builder.Services.AddSingleton<SecureCredentialVault>();
@@ -229,7 +233,11 @@ builder.Services.AddSingleton<StrategyTextParser>();
 builder.Services.AddSingleton<DataRequirementAdvisor>();
 // Arithmax Chest (achest) — unified data API for all providers.
 // Must be registered before the data services below so they receive it via DI.
-builder.Services.AddSingleton<HttpClient>();
+// Each consumer gets its OWN factory-created HttpClient (proxy/timeout defaults applied, pooled handlers rotated),
+// so one service mutating DefaultRequestHeaders can never leak credentials/headers into another service.
+builder.Services.AddTransient<HttpClient>(sp => sp.GetRequiredService<IHttpClientFactory>().CreateClient());
+builder.Services.AddSingleton<AdvancedRiskAnalyticsService>();
+builder.Services.AddSingleton<CounterpartyRiskService>();
 builder.Services.AddSingleton<AchestClient>(sp =>
     new AchestClient(
         sp.GetRequiredService<IConfiguration>(),
@@ -388,7 +396,7 @@ builder.Services.AddSingleton<CorporateActionService>();
 // Using AddHttpClient to avoid conflicts with shared HttpClient
 builder.Services.AddHttpClient<WorldBankService>((sp, client) =>
 {
-    client.BaseAddress = new Uri("http://api.worldbank.org/v2/");
+    client.BaseAddress = new Uri("https://api.worldbank.org/v2/");
     client.DefaultRequestHeaders.Add("User-Agent", "QuantResearchAgent/1.0");
     client.Timeout = TimeSpan.FromSeconds(30);
 });
@@ -599,8 +607,9 @@ if (Directory.Exists(gloomDistPath))
                 reqPath.EndsWith(".webmanifest", StringComparison.OrdinalIgnoreCase))
             {
                 var relPath = reqPath.TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
+                var gloomRoot = Path.GetFullPath(gloomDistPath).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
                 var fullPath = Path.GetFullPath(Path.Combine(gloomDistPath, relPath));
-                if (fullPath.StartsWith(gloomDistPath, StringComparison.Ordinal) &&
+                if (fullPath.StartsWith(gloomRoot, StringComparison.Ordinal) &&
                     gloomContentTypes.TryGetContentType(fullPath, out var origContentType))
                 {
                     var acceptEncoding = context.Request.Headers.AcceptEncoding.ToString();
@@ -692,6 +701,43 @@ app.UseStaticFiles(new StaticFileOptions
 app.UseCors("AllowBlazorWasm");
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
 app.UseRouting();
+
+// Optional API-key auth middleware: when Auth:ApiKey is configured, require it on /api/*, /http-proxy, and /hubs/*
+var configuredApiKey = app.Configuration["Auth:ApiKey"];
+if (!string.IsNullOrWhiteSpace(configuredApiKey))
+{
+    var expectedKeyBytes = System.Text.Encoding.UTF8.GetBytes(configuredApiKey);
+    app.Use(async (context, next) =>
+    {
+        var path = context.Request.Path.Value ?? "";
+        bool isProtected = path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/http-proxy", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("/hubs/", StringComparison.OrdinalIgnoreCase);
+        bool isPublic = path.Equals("/api/health", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/api/site-mode", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/api/auth/get-session", StringComparison.OrdinalIgnoreCase);
+
+        if (isProtected && !isPublic && !HttpMethods.IsOptions(context.Request.Method))
+        {
+            var supplied = context.Request.Headers["X-Api-Key"].ToString();
+            if (string.IsNullOrEmpty(supplied))
+            {
+                var auth = context.Request.Headers.Authorization.ToString();
+                if (auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                    supplied = auth[7..].Trim();
+            }
+            var suppliedBytes = System.Text.Encoding.UTF8.GetBytes(supplied ?? "");
+            if (suppliedBytes.Length != expectedKeyBytes.Length ||
+                !System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(suppliedBytes, expectedKeyBytes))
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(new { error = "Unauthorized" });
+                return;
+            }
+        }
+        await next();
+    });
+}
 
 // API routes must come BEFORE the fallback
 app.MapControllers();

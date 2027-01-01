@@ -40,7 +40,7 @@ public class SentimentController : ControllerBase
             // Calculate sentiment percentages
             var positiveCount = analysis.NewsItems?.Count(n => n.SentimentScore > 0.1) ?? 0;
             var negativeCount = analysis.NewsItems?.Count(n => n.SentimentScore < -0.1) ?? 0;
-            var totalCount = analysis.NewsItems?.Count ?? 1;
+            var totalCount = Math.Max(1, analysis.NewsItems?.Count ?? 0);
             
             var positivePercent = (positiveCount * 100.0) / totalCount;
             var negativePercent = (negativeCount * 100.0) / totalCount;

@@ -25,6 +25,17 @@ namespace Server.Services
         private readonly ReceiverOptions _receiverOptions;
         private string? _botUsername;
         private CancellationTokenSource? _receiverCts;
+        private readonly SocketsHttpHandler? _telegramHandler;
+        private readonly HttpClient? _telegramHttp;
+        private readonly HashSet<long> _allowedChatIds = new();
+
+        public override void Dispose()
+        {
+            try { _receiverCts?.Cancel(); _receiverCts?.Dispose(); } catch { }
+            try { _telegramHttp?.Dispose(); } catch { }
+            try { _telegramHandler?.Dispose(); } catch { }
+            base.Dispose();
+        }
 
         public TelegramBotService(
             ILogger<TelegramBotService> logger,
@@ -44,7 +55,14 @@ namespace Server.Services
                 return;
             }
 
-            var telegramHandler = new SocketsHttpHandler
+            var allowedCsv = _configuration["Telegram:AllowedChatIds"];
+            if (!string.IsNullOrWhiteSpace(allowedCsv))
+            {
+                foreach (var part in allowedCsv.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    if (long.TryParse(part.Trim(), out var id)) _allowedChatIds.Add(id);
+            }
+
+            _telegramHandler = new SocketsHttpHandler
             {
                 PooledConnectionLifetime = TimeSpan.FromMinutes(2),
                 PooledConnectionIdleTimeout = TimeSpan.FromSeconds(45),
@@ -53,11 +71,11 @@ namespace Server.Services
                 KeepAlivePingTimeout = TimeSpan.FromSeconds(10),
                 ConnectTimeout = TimeSpan.FromSeconds(15),
             };
-            var telegramHttp = new HttpClient(telegramHandler)
+            _telegramHttp = new HttpClient(_telegramHandler)
             {
                 Timeout = TimeSpan.FromSeconds(90),
             };
-            _botClient = new TelegramBotClient(botToken, telegramHttp);
+            _botClient = new TelegramBotClient(botToken, _telegramHttp);
 
             _receiverOptions = new ReceiverOptions
             {
@@ -126,8 +144,9 @@ namespace Server.Services
 
             while (!stoppingToken.IsCancellationRequested)
             {
-                // Create a new cancellation token source for this receiver instance
+                var oldCts = _receiverCts;
                 _receiverCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+                try { oldCts?.Dispose(); } catch { }
 
                 try
                 {
@@ -209,6 +228,11 @@ namespace Server.Services
         private async Task HandleMessageAsync(Message message, CancellationToken cancellationToken)
         {
             var chatId = message.Chat.Id;
+            if (_allowedChatIds.Count > 0 && !_allowedChatIds.Contains(chatId))
+            {
+                _logger.LogWarning("Rejected Telegram message from non-allowlisted chat {ChatId}", chatId);
+                return;
+            }
             var userMessage = message.Text!.Trim();
             var userId = message.From?.Id ?? 0;
             var userName = message.From?.Username ?? message.From?.FirstName ?? "Unknown";

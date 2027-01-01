@@ -799,7 +799,14 @@ public sealed class MarketDataHub : IHostedService, IDisposable
         {
             while (_maintenanceTimer != null && await _maintenanceTimer.WaitForNextTickAsync(ct))
             {
-                RunMaintenanceTick();
+                try
+                {
+                    RunMaintenanceTick();
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogError(ex, "MarketDataHub maintenance tick failed");
+                }
             }
         }
         catch (OperationCanceledException)
@@ -840,9 +847,10 @@ public sealed class MarketDataHub : IHostedService, IDisposable
                     if (hasSubs) continue;
 
                     var pol = ResolvePolicy(kv.Key);
-                    long age = now - kv.Value.PublishedAtMs;
+                    long lastActivity = kv.Value.PublishedAtMs > 0 ? kv.Value.PublishedAtMs : kv.Value.InFlightSinceMs;
+                    long age = lastActivity > 0 ? now - lastActivity : long.MaxValue;
                     long maxIdle = pol.DropOnIdle ? pol.TtlMs : Math.Max(10 * pol.TtlMs, 300_000);
-                    if (kv.Value.PublishedAtMs > 0 && age >= maxIdle)
+                    if (age >= maxIdle)
                     {
                         toEvict.Add(kv.Key);
                     }

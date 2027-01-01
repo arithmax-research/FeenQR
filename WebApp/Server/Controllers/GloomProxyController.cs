@@ -17,6 +17,17 @@ public class GloomProxyController : ControllerBase
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
         TimeSpan.FromSeconds(30));
 
+    // Dedicated client for the user-driven /http-proxy endpoint: redirects are followed manually so each hop is SSRF-checked.
+    private static readonly HttpClient ProxyNoRedirectHttp = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        AutomaticDecompression = DecompressionMethods.All,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        ConnectTimeout = TimeSpan.FromSeconds(10)
+    })
+    { Timeout = TimeSpan.FromSeconds(30) };
+    private const int ProxyMaxBodyBytes = 10 * 1024 * 1024;
+
     // Dedicated HTTP/2 client for FRED (fred.stlouisfed.org tarpits HTTP/1.1 + browser UA over VPN IPs,
     // whereas HTTP/2 with a clean client User-Agent responds in ~1s).
     private static readonly HttpClient FredHttp = CreateHttp2Client("FeenQR/1.0", TimeSpan.FromSeconds(30));
@@ -198,8 +209,9 @@ public class GloomProxyController : ControllerBase
         if (string.IsNullOrWhiteSpace(request.Url) || !Uri.TryCreate(request.Url, UriKind.Absolute, out var targetUri))
             return BadRequest(new { error = "Invalid target URL." });
 
-        if (targetUri.Scheme != Uri.UriSchemeHttp && targetUri.Scheme != Uri.UriSchemeHttps)
-            return BadRequest(new { error = "Only HTTP and HTTPS URLs are allowed." });
+        var ssrfReason = await global::Server.Services.OutboundUrlGuard.ValidatePublicUrlAsync(targetUri, cancellationToken);
+        if (ssrfReason != null)
+            return BadRequest(new { error = ssrfReason });
 
         var method = string.IsNullOrWhiteSpace(request.Init?.Method)
             ? HttpMethod.Get
@@ -212,7 +224,8 @@ public class GloomProxyController : ControllerBase
             foreach (var (key, value) in request.Init.Headers)
             {
                 if (string.Equals(key, "host", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(key, "content-length", StringComparison.OrdinalIgnoreCase))
+                    string.Equals(key, "content-length", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(key, "cookie", StringComparison.OrdinalIgnoreCase))
                     continue;
 
                 if (!outbound.Headers.TryAddWithoutValidation(key, value) && outbound.Content != null)
@@ -247,8 +260,41 @@ public class GloomProxyController : ControllerBase
 
         try
         {
-            using var response = await ProxyHttp.SendAsync(outbound, HttpCompletionOption.ResponseHeadersRead, cts.Token);
-            var responseBytes = await response.Content.ReadAsByteArrayAsync(cts.Token);
+            var currentUri = targetUri;
+            var currentOutbound = outbound;
+            HttpResponseMessage response;
+            var hops = 0;
+            while (true)
+            {
+                response = await ProxyNoRedirectHttp.SendAsync(currentOutbound, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+                var code = (int)response.StatusCode;
+                if (code is 301 or 302 or 303 or 307 or 308 && response.Headers.Location != null && hops < 5
+                    && (method == HttpMethod.Get || method == HttpMethod.Head))
+                {
+                    var next = response.Headers.Location.IsAbsoluteUri ? response.Headers.Location : new Uri(currentUri, response.Headers.Location);
+                    response.Dispose();
+                    var reason = await global::Server.Services.OutboundUrlGuard.ValidatePublicUrlAsync(next, cts.Token);
+                    if (reason != null) return BadRequest(new { error = "Redirect target blocked." });
+                    if (!ReferenceEquals(currentOutbound, outbound)) currentOutbound.Dispose();
+                    currentOutbound = new HttpRequestMessage(method, next);
+                    currentUri = next;
+                    hops++;
+                    continue;
+                }
+                break;
+            }
+            using var _resp = response;
+            using var bodyStream = await response.Content.ReadAsStreamAsync(cts.Token);
+            using var ms = new MemoryStream();
+            var buf = new byte[81920];
+            int read;
+            while ((read = await bodyStream.ReadAsync(buf, cts.Token)) > 0)
+            {
+                ms.Write(buf, 0, read);
+                if (ms.Length > ProxyMaxBodyBytes)
+                    return StatusCode(502, new { error = "Upstream response too large." });
+            }
+            var responseBytes = ms.ToArray();
 
             var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var header in response.Headers)
@@ -278,7 +324,8 @@ public class GloomProxyController : ControllerBase
         }
         catch (Exception ex)
         {
-            return StatusCode(502, new { error = $"Upstream fetch failed: {ex.Message}" });
+            _logger.LogWarning("Upstream proxy fetch failed for {Host}: {Type}", targetUri.Host, ex.GetType().Name);
+            return StatusCode(502, new { error = "Upstream fetch failed." });
         }
     }
 
@@ -906,6 +953,24 @@ public class GloomProxyController : ControllerBase
     [HttpGet("/api/auth/get-session")]
     public IActionResult GetSession()
     {
+        // If an API key is configured, only authenticated callers get the session.
+        var configuredKey = HttpContext.RequestServices.GetRequiredService<IConfiguration>()["Auth:ApiKey"];
+        if (!string.IsNullOrEmpty(configuredKey))
+        {
+            var supplied = Request.Headers["X-Api-Key"].ToString();
+            if (string.IsNullOrEmpty(supplied))
+            {
+                var auth = Request.Headers.Authorization.ToString();
+                if (auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) supplied = auth[7..].Trim();
+            }
+            if (!System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+                    System.Text.Encoding.UTF8.GetBytes(supplied ?? ""),
+                    System.Text.Encoding.UTF8.GetBytes(configuredKey)))
+            {
+                return Ok(new { user = (object?)null, session = (object?)null });
+            }
+        }
+
         return Ok(new
         {
             user = new
@@ -948,7 +1013,7 @@ public class GloomProxyController : ControllerBase
     [HttpPost("/api/market/quotes/batch")]
     public async Task<IActionResult> GetGloomQuotesBatch([FromBody] MarketBatchRequest request, CancellationToken ct = default)
     {
-        var targets = request?.Targets ?? new List<MarketBatchTarget>();
+        var targets = (request?.Targets ?? new List<MarketBatchTarget>()).Take(50).ToList();
         var items = new object[targets.Count];
 
         await Parallel.ForEachAsync(
@@ -1016,7 +1081,7 @@ public class GloomProxyController : ControllerBase
     [HttpPost("/api/market/history/batch")]
     public async Task<IActionResult> GetGloomHistoryBatch([FromBody] MarketBatchRequest request, CancellationToken ct = default)
     {
-        var targets = request?.Targets ?? new List<MarketBatchTarget>();
+        var targets = (request?.Targets ?? new List<MarketBatchTarget>()).Take(50).ToList();
         var items = new object[targets.Count];
 
         await Parallel.ForEachAsync(
@@ -2888,7 +2953,7 @@ public class GloomProxyController : ControllerBase
     [HttpPost("/api/market/financials/batch")]
     public async Task<IActionResult> MarketFinancialsBatch([FromBody] MarketBatchRequest request, CancellationToken ct = default)
     {
-        var targets = request?.Targets ?? new List<MarketBatchTarget>();
+        var targets = (request?.Targets ?? new List<MarketBatchTarget>()).Take(50).ToList();
         var items = new object[targets.Count];
 
         try

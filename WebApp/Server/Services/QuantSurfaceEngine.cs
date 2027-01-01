@@ -229,21 +229,34 @@ public sealed class QuantSurfaceEngine
                 dataSource = "CBOE_DELAYED";
                 dataset = "CBOE_DELAYED";
 
-                foreach (var exp in cboe.Expirations.Take(12))
+                var sem = new SemaphoreSlim(4, 4);
+                var sliceTasks = cboe.Expirations.Take(12).Select(async exp =>
                 {
                     var expDt = DateTimeOffset.FromUnixTimeSeconds(exp).UtcDateTime;
                     int dte = Math.Max(1, (int)Math.Round((expDt - DateTime.UtcNow).TotalDays));
-                    if (dte < dteMin || dte > dteMax) continue;
-                    var slice = await _curveService.FetchCboeChainAsync(symbol, exp, ct);
-                    if (slice == null) continue;
-                    var pts = slice.Calls
-                        .Concat(slice.Puts)
-                        .Where(c => c.Strike > 0 && c.ImpliedVolatility is > 0.02 and < 3.0)
-                        .GroupBy(c => c.Strike)
-                        .Select(g => (Strike: g.Key, Iv: g.Average(x => x.ImpliedVolatility)))
-                        .ToList();
-                    if (pts.Count >= 5) liveSlices[dte] = pts;
+                    if (dte < dteMin || dte > dteMax) return (Dte: -1, Pts: (List<(double Strike, double Iv)>?)null);
+                    await sem.WaitAsync(ct);
+                    try
+                    {
+                        var slice = exp == cboe.SelectedExpiration
+                            ? cboe
+                            : await _curveService.FetchCboeChainAsync(symbol, exp, ct);
+                        if (slice == null) return (Dte: -1, Pts: (List<(double Strike, double Iv)>?)null);
+                        var pts = slice.Calls
+                            .Concat(slice.Puts)
+                            .Where(c => c.Strike > 0 && c.ImpliedVolatility is > 0.02 and < 3.0)
+                            .GroupBy(c => c.Strike)
+                            .Select(g => (Strike: g.Key, Iv: g.Average(x => x.ImpliedVolatility)))
+                            .ToList();
+                        return pts.Count >= 5 ? (Dte: dte, Pts: pts) : (Dte: -1, Pts: (List<(double Strike, double Iv)>?)null);
+                    }
+                    finally { sem.Release(); }
+                }).ToList();
+                foreach (var res in await Task.WhenAll(sliceTasks))
+                {
+                    if (res.Dte > 0 && res.Pts != null) liveSlices[res.Dte] = res.Pts;
                 }
+                sem.Dispose();
             }
         }
         catch (Exception ex)

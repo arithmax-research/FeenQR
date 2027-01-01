@@ -91,7 +91,7 @@ public sealed class QuantMorningBriefEngine
 
     private async Task<FusedDeskContext> GatherAllPillarsAsync(CancellationToken ct)
     {
-        var warnings = new List<string>();
+        var warnings = new System.Collections.Concurrent.ConcurrentBag<string>();
 
         async Task<T?> Safe<T>(string name, Func<Task<T>> call) where T : class
         {
@@ -120,7 +120,7 @@ public sealed class QuantMorningBriefEngine
         return new FusedDeskContext(
             tCredit.Result, tCot.Result, tG10.Result, t8k.Result, tLiq.Result,
             tWire.Result, tCii.Result, tPoly.Result, tChoke.Result, tCommod.Result, tGov.Result,
-            warnings);
+            warnings.ToList());
     }
 
     public async Task<SignalConvergenceBoard> GetConvergenceAsync(bool forceRefresh = false, CancellationToken ct = default)

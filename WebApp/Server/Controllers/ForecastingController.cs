@@ -223,6 +223,9 @@ namespace QuantResearchAgent.Controllers
                 var allForecasts = new List<double>();
                 var allActuals = new List<double>();
 
+                if (forecastDays <= 0 || forecastDays > 365)
+                    return BadRequest(new { error = "forecastDays must be between 1 and 365." });
+
                 for (int i = trainingDays; i < allData.Length - forecastDays; i += forecastDays)
                 {
                     var trainData = allData.Take(i).ToArray();

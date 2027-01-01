@@ -266,22 +266,6 @@ namespace Server.Controllers
                 _logger.LogWarning(ex, "Alpaca failed to fetch bars for {Symbol}", symbol);
             }
 
-            // Fallback: try to get data from the technical analysis service's internal data
-            try
-            {
-                // Use TechnicalAnalysisService which also fetches via Alpaca
-                var analysis = await _technicalAnalysisService.PerformFullAnalysisAsync(symbol, days);
-                // The analysis object has limited bar data, try to construct from it
-                if (analysis?.Indicators != null)
-                {
-                    _logger.LogInformation("Got technical analysis for {Symbol}, but cannot reconstruct full bars from it", symbol);
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "TechnicalAnalysisService fallback failed for {Symbol}", symbol);
-            }
-
             return new List<IBar>();
         }
 

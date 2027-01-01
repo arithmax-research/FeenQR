@@ -284,6 +284,7 @@ namespace Server.Controllers
         {
             try
             {
+                { var __e = await global::Server.Services.OutboundUrlGuard.ValidatePublicUrlAsync(request.Url); if (__e != null) return BadRequest(new { error = __e }); }
                 var posts = await _linkedInScrapingService.ScrapePostsAsync(request.Url);
                 return Ok(posts);
             }
@@ -300,6 +301,7 @@ namespace Server.Controllers
         {
             try
             {
+                { var __e = await global::Server.Services.OutboundUrlGuard.ValidatePublicUrlAsync(request.Url); if (__e != null) return BadRequest(new { error = __e }); }
                 var collectionName = await _paperRAGService.LoadPaperForChatAsync(request.Url);
                 if (string.IsNullOrEmpty(collectionName))
                 {
@@ -342,7 +344,15 @@ namespace Server.Controllers
                 var uploadsDir = Path.Combine(Directory.GetCurrentDirectory(), "uploads");
                 Directory.CreateDirectory(uploadsDir);
                 
-                var fileName = $"{Guid.NewGuid()}_{file.FileName}";
+                var __safe = new string(Path.GetFileName(file.FileName).Select(c => char.IsLetterOrDigit(c) || c == '.' || c == '-' || c == '_' ? c : '_').ToArray());
+                if (!__safe.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)) return BadRequest(new { error = "Only PDF files are supported" });
+                using (var __s = file.OpenReadStream())
+                {
+                    var __m = new byte[5];
+                    var __n = await __s.ReadAsync(__m, 0, 5);
+                    if (__n < 5 || System.Text.Encoding.ASCII.GetString(__m) != "%PDF-") return BadRequest(new { error = "File is not a valid PDF" });
+                }
+                var fileName = $"{Guid.NewGuid()}_{__safe}";
                 var filePath = Path.Combine(uploadsDir, fileName);
 
                 using (var stream = new FileStream(filePath, FileMode.Create))
@@ -458,6 +468,7 @@ namespace Server.Controllers
         {
             try
             {
+                { var __e = await global::Server.Services.OutboundUrlGuard.ValidatePublicUrlAsync(request.PaperUrl); if (__e != null) return BadRequest(new { error = __e }); }
                 var strategy = await _academicResearchService.ExtractStrategyFromPaperAsync(request.PaperUrl, "Strategy Analysis");
                 var result = $"Paper Strategy Analysis\n\n" +
                            $"Strategy: {strategy.Name}\n" +
@@ -482,6 +493,7 @@ namespace Server.Controllers
         {
             try
             {
+                { var __e = await global::Server.Services.OutboundUrlGuard.ValidatePublicUrlAsync(request.Url); if (__e != null) return BadRequest(new { error = __e }); }
                 if (string.IsNullOrWhiteSpace(request.Url))
                 {
                     return Ok(new ResearchResponse
@@ -530,6 +542,7 @@ namespace Server.Controllers
         {
             try
             {
+                { var __e = await global::Server.Services.OutboundUrlGuard.ValidatePublicUrlAsync(request.Url); if (__e != null) return BadRequest(new { error = __e }); }
                 if (string.IsNullOrWhiteSpace(request.Url))
                 {
                     return Ok(new ResearchResponse

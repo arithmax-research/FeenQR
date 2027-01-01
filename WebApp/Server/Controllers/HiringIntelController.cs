@@ -135,8 +135,7 @@ public sealed class HiringIntelController : ControllerBase
         var snap = await _engine.GetCompanySnapshotAsync(ticker, null, ct);
         var match = snap.Postings.FirstOrDefault(p =>
             (id.HasValue && p.Id == id.Value) ||
-            (!string.IsNullOrWhiteSpace(externalId) && p.ExternalId.Equals(externalId, StringComparison.OrdinalIgnoreCase)))
-            ?? snap.Postings.FirstOrDefault();
+            (!string.IsNullOrWhiteSpace(externalId) && p.ExternalId.Equals(externalId, StringComparison.OrdinalIgnoreCase)));
 
         if (match == null)
             return NotFound(new { error = "Posting not found" });

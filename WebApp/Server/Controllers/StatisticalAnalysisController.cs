@@ -896,6 +896,7 @@ namespace QuantResearchAgent.Controllers
                 ? data.Select((val, i) => val - trend[i]).ToArray()
                 : data.Select((val, i) => trend[i] != 0 ? val / trend[i] : 0).ToArray();
 
+            if (period < 2) period = Math.Max(2, Math.Min(12, n / 2));
             var seasonalAverages = new double[period];
             for (int i = 0; i < period; i++)
             {
@@ -940,6 +941,7 @@ namespace QuantResearchAgent.Controllers
 
         private object AnalyzeSeasonalPattern(double[] seasonal, int period)
         {
+            if (period < 2) period = Math.Max(2, Math.Min(12, Math.Max(2, seasonal.Length / 2)));
             var seasonalAverages = new double[period];
             for (int i = 0; i < period; i++)
             {

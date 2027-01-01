@@ -117,16 +117,19 @@ public class ReinforcementLearningWebService
     public Task<ContextualBanditResultDto> RunContextualBanditAsync(List<string> contexts, List<string> actions)
     {
         var steps = new List<ContextualBanditStepDto>();
-        for (var i = 0; i < Math.Min(contexts.Count, 15); i++)
+        if (actions.Count > 0)
         {
-            var action = actions[i % Math.Max(1, actions.Count)];
-            steps.Add(new ContextualBanditStepDto
+            for (var i = 0; i < Math.Min(contexts.Count, 15); i++)
             {
-                Context = contexts[i],
-                ChosenAction = action,
-                Reward = 0.35m + (0.05m * (i % 5)),
-                Probability = 0.40m + (0.03m * (i % 4))
-            });
+                var action = actions[i % actions.Count];
+                steps.Add(new ContextualBanditStepDto
+                {
+                    Context = contexts[i],
+                    ChosenAction = action,
+                    Reward = 0.35m + (0.05m * (i % 5)),
+                    Probability = 0.40m + (0.03m * (i % 4))
+                });
+            }
         }
 
         return Task.FromResult(new ContextualBanditResultDto
@@ -176,7 +179,7 @@ public class ReinforcementLearningWebService
 
     private static List<decimal> SimulateRewardCurve(int episodes, decimal start, decimal end)
     {
-        var safeEpisodes = Math.Max(20, episodes);
+        var safeEpisodes = Math.Clamp(episodes, 20, 10_000);
         var output = new List<decimal>(safeEpisodes);
         for (var i = 0; i < safeEpisodes; i++)
         {

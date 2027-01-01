@@ -22,7 +22,7 @@ namespace QuantResearchAgent.Controllers
         private readonly QuantGlobalMacroEngine _globalMacroEngine;
         private const string WORLD_BANK_BASE = "https://api.worldbank.org/v2";
         private const string OECD_BASE = "https://stats.oecd.org/sdmx-json";
-        private const string IMF_BASE = "http://dataservices.imf.org/REST/SDMX_JSON.svc";
+        private const string IMF_BASE = "https://dataservices.imf.org/REST/SDMX_JSON.svc";
 
         public EconomicDataController(
             ILogger<EconomicDataController> logger,
@@ -36,6 +36,25 @@ namespace QuantResearchAgent.Controllers
             _configuration = configuration;
             _deepSeekService = deepSeekService;
             _globalMacroEngine = globalMacroEngine;
+        }
+
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime At, string Body)> _respCache = new();
+        private const int RespCacheMax = 500;
+
+        private static async Task<string> CachedGetAsync(HttpClient client, string url)
+        {
+            if (_respCache.TryGetValue(url, out var hit) && DateTime.UtcNow - hit.At < TimeSpan.FromMinutes(5))
+                return hit.Body;
+            var body = await client.GetStringAsync(url);
+            if (_respCache.Count >= RespCacheMax)
+            {
+                var now = DateTime.UtcNow;
+                foreach (var kv in _respCache)
+                    if (now - kv.Value.At >= TimeSpan.FromMinutes(5)) _respCache.TryRemove(kv.Key, out _);
+                if (_respCache.Count >= RespCacheMax) _respCache.Clear();
+            }
+            _respCache[url] = (DateTime.UtcNow, body);
+            return body;
         }
 
         [HttpGet("global/country")]
@@ -83,14 +102,14 @@ namespace QuantResearchAgent.Controllers
                 
                 var fredApiKey = _configuration["FRED:ApiKey"] ?? "YOUR_FRED_API_KEY_HERE";
                 var client = _httpClientFactory.CreateClient();
-                var url = $"https://api.stlouisfed.org/fred/series/observations?series_id={seriesId}&api_key={fredApiKey}&file_type=json";
+                var url = $"https://api.stlouisfed.org/fred/series/observations?series_id={Uri.EscapeDataString(seriesId)}&api_key={Uri.EscapeDataString(fredApiKey)}&file_type=json";
                 
                 if (startDate.HasValue)
                     url += $"&observation_start={startDate.Value:yyyy-MM-dd}";
                 if (endDate.HasValue)
                     url += $"&observation_end={endDate.Value:yyyy-MM-dd}";
 
-                var response = await client.GetStringAsync(url);
+                var response = await CachedGetAsync(client, url);
                 
                 return Ok(new
                 {
@@ -116,9 +135,9 @@ namespace QuantResearchAgent.Controllers
                 
                 var fredApiKey = _configuration["FRED:ApiKey"] ?? "YOUR_FRED_API_KEY_HERE";
                 var client = _httpClientFactory.CreateClient();
-                var url = $"https://api.stlouisfed.org/fred/series/search?search_text={query}&api_key={fredApiKey}&file_type=json&limit={limit}";
+                var url = $"https://api.stlouisfed.org/fred/series/search?search_text={Uri.EscapeDataString(query)}&api_key={Uri.EscapeDataString(fredApiKey)}&file_type=json&limit={limit}";
                 
-                var response = await client.GetStringAsync(url);
+                var response = await CachedGetAsync(client, url);
                 
                 return Ok(new
                 {
@@ -186,9 +205,9 @@ namespace QuantResearchAgent.Controllers
                 
                 var client = _httpClientFactory.CreateClient();
                 var dateFilter = year.HasValue ? $"{year}" : "all";
-                var url = $"{WORLD_BANK_BASE}/country/{country}/indicator/{indicatorId}?date={dateFilter}&format=json";
+                var url = $"{WORLD_BANK_BASE}/country/{Uri.EscapeDataString(country)}/indicator/{Uri.EscapeDataString(indicatorId)}?date={Uri.EscapeDataString(dateFilter)}&format=json";
                 
-                var response = await client.GetStringAsync(url);
+                var response = await CachedGetAsync(client, url);
                 
                 return Ok(new
                 {
@@ -216,7 +235,7 @@ namespace QuantResearchAgent.Controllers
                 var client = _httpClientFactory.CreateClient();
                 var url = $"{WORLD_BANK_BASE}/indicator?format=json&per_page=50";
                 
-                var response = await client.GetStringAsync(url);
+                var response = await CachedGetAsync(client, url);
                 var allIndicators = JsonSerializer.Deserialize<JsonElement>(response);
                 
                 // Filter results based on query (simplified)
@@ -276,9 +295,9 @@ namespace QuantResearchAgent.Controllers
                 _logger.LogInformation($"Fetching World Bank indicator metadata: {indicatorId}");
                 
                 var client = _httpClientFactory.CreateClient();
-                var url = $"{WORLD_BANK_BASE}/indicator/{indicatorId}?format=json";
+                var url = $"{WORLD_BANK_BASE}/indicator/{Uri.EscapeDataString(indicatorId)}?format=json";
                 
-                var response = await client.GetStringAsync(url);
+                var response = await CachedGetAsync(client, url);
                 
                 return Ok(new
                 {
@@ -307,9 +326,9 @@ namespace QuantResearchAgent.Controllers
                 _logger.LogInformation($"Fetching OECD series: {dataset}/{filter}");
                 
                 var client = _httpClientFactory.CreateClient();
-                var url = $"{OECD_BASE}/data/{dataset}/{filter}/all?contentType=json";
+                var url = $"{OECD_BASE}/data/{Uri.EscapeDataString(dataset)}/{Uri.EscapeDataString(filter)}/all?contentType=json";
                 
-                var response = await client.GetStringAsync(url);
+                var response = await CachedGetAsync(client, url);
                 
                 return Ok(new
                 {
@@ -437,9 +456,9 @@ namespace QuantResearchAgent.Controllers
                 _logger.LogInformation($"Fetching IMF series: {database}/{indicator} for {country}");
                 
                 var client = _httpClientFactory.CreateClient();
-                var url = $"{IMF_BASE}/CompactData/{database}/.{country}.{indicator}";
+                var url = $"{IMF_BASE}/CompactData/{Uri.EscapeDataString(database)}/.{Uri.EscapeDataString(country)}.{Uri.EscapeDataString(indicator)}";
                 
-                var response = await client.GetStringAsync(url);
+                var response = await CachedGetAsync(client, url);
                 
                 return Ok(new
                 {

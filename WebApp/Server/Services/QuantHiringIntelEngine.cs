@@ -158,7 +158,9 @@ public sealed class QuantHiringIntelEngine
     }
 
     private static readonly ConcurrentDictionary<string, (DateTime Expires, CompanyHiringSnapshot Data)> Cache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly ConcurrentDictionary<string, SemaphoreSlim> TickerLocks = new(StringComparer.OrdinalIgnoreCase);
+    // Fixed 64-stripe lock array prevents unbounded per-ticker SemaphoreSlim handle leaks.
+    private static readonly SemaphoreSlim[] StripedTickerLocks = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+    private static SemaphoreSlim GetTickerLock(string symbol) => StripedTickerLocks[(uint)StringComparer.OrdinalIgnoreCase.GetHashCode(symbol) % StripedTickerLocks.Length];
     private readonly string _historyPath;
     private readonly object _historyLock = new();
     private Dictionary<string, List<DailyHistoryPoint>> _historyStore;
@@ -245,7 +247,7 @@ public sealed class QuantHiringIntelEngine
         if (Cache.TryGetValue(symbol, out var cached) && cached.Expires > DateTime.UtcNow)
             return cached.Data;
 
-        var sem = TickerLocks.GetOrAdd(symbol, _ => new SemaphoreSlim(1, 1));
+        var sem = GetTickerLock(symbol);
         await sem.WaitAsync(ct);
         try
         {
