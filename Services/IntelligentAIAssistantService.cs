@@ -81,8 +81,27 @@ namespace QuantResearchAgent.Services
         private readonly AlphaVantageService _alphaVantageService;
         private readonly FinancialModelingPrepService _fmpService;
         
-        // Conversation history
+        // Thread-safe bounded conversation history (prevents race conditions & unbounded memory growth)
+        private readonly object _historyLock = new();
         private readonly List<ConversationMessage> _conversationHistory;
+        private const int MaxConversationMessages = 40;
+
+        private void AddHistoryMessage(string role, string content)
+        {
+            lock (_historyLock)
+            {
+                _conversationHistory.Add(new ConversationMessage
+                {
+                    Role = role,
+                    Content = content,
+                    Timestamp = DateTime.UtcNow
+                });
+                if (_conversationHistory.Count > MaxConversationMessages)
+                {
+                    _conversationHistory.RemoveRange(0, _conversationHistory.Count - MaxConversationMessages);
+                }
+            }
+        }
 
         public IntelligentAIAssistantService(
             ILogger<IntelligentAIAssistantService> logger,
@@ -265,25 +284,14 @@ namespace QuantResearchAgent.Services
                 // Step 3: Synthesize all results into a coherent response
                 var finalResponse = await SynthesizeResponseAsync(userInput, analysisResult, toolResults);
 
-                // Add assistant response to conversation history
-                _conversationHistory.Add(new ConversationMessage 
-                { 
-                    Role = "assistant", 
-                    Content = finalResponse, 
-                    Timestamp = DateTime.UtcNow 
-                });
+                AddHistoryMessage("assistant", finalResponse);
 
                 return finalResponse;
             }
             catch (Exception ex)
             {
                 var errorMessage = $"I encountered an error while processing your request: {ex.Message}";
-                _conversationHistory.Add(new ConversationMessage 
-                { 
-                    Role = "assistant", 
-                    Content = errorMessage, 
-                    Timestamp = DateTime.UtcNow 
-                });
+                AddHistoryMessage("assistant", errorMessage);
                 return errorMessage;
             }
         }
@@ -1288,10 +1296,13 @@ If any critical data is missing or tools failed, acknowledge this and explain wh
 
         private string GetConversationHistoryForContext()
         {
-            if (_conversationHistory.Count == 0)
-                return "No previous conversation.";
-
-            var recentHistory = _conversationHistory.TakeLast(6).ToList();
+            List<ConversationMessage> recentHistory;
+            lock (_historyLock)
+            {
+                if (_conversationHistory.Count == 0)
+                    return "No previous conversation.";
+                recentHistory = _conversationHistory.TakeLast(6).ToList();
+            }
             var context = new StringBuilder();
             
             foreach (var message in recentHistory)
@@ -1304,20 +1315,25 @@ If any critical data is missing or tools failed, acknowledge this and explain wh
 
         public void ClearConversationHistory()
         {
-            _conversationHistory.Clear();
+            lock (_historyLock) { _conversationHistory.Clear(); }
             Console.WriteLine("Conversation history cleared!");
         }
 
         public void ShowConversationHistory()
         {
-            if (_conversationHistory.Count == 0)
+            List<ConversationMessage> snapshot;
+            lock (_historyLock)
             {
-                Console.WriteLine("No conversation history available.");
-                return;
+                if (_conversationHistory.Count == 0)
+                {
+                    Console.WriteLine("No conversation history available.");
+                    return;
+                }
+                snapshot = _conversationHistory.TakeLast(10).ToList();
             }
 
             Console.WriteLine("\n=== CONVERSATION HISTORY ===");
-            foreach (var message in _conversationHistory.TakeLast(10))
+            foreach (var message in snapshot)
             {
                 Console.WriteLine($"\n[{message.Timestamp:HH:mm:ss}] {message.Role.ToUpper()}:");
                 Console.WriteLine(message.Content.Substring(0, Math.Min(message.Content.Length, 300)) + 
@@ -1334,12 +1350,12 @@ If any critical data is missing or tools failed, acknowledge this and explain wh
                 var query = GetStringParameter(parameters, "query", "");
                 
                 // If no specific query, try to extract from the original user request context
-                if (string.IsNullOrEmpty(query) && _conversationHistory.Count > 0)
+                if (string.IsNullOrEmpty(query))
                 {
-                    var lastUserMessage = _conversationHistory.LastOrDefault(m => m.Role == "user");
+                    ConversationMessage? lastUserMessage;
+                    lock (_historyLock) { lastUserMessage = _conversationHistory.LastOrDefault(m => m.Role == "user"); }
                     if (lastUserMessage != null)
                     {
-                        // Extract search terms from the user's request
                         query = ExtractSearchTermsFromRequest(lastUserMessage.Content);
                     }
                 }

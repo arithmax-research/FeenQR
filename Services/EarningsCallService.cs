@@ -39,12 +39,18 @@ namespace QuantResearchAgent.Services
                 var earningsCall = await GetLatestEarningsCallAsync(ticker);
                 analysis.Call = earningsCall;
 
-                // Perform comprehensive analysis
-                analysis.SentimentAnalysis = await AnalyzeCallSentimentAsync(earningsCall);
-                analysis.FinancialMetrics = await ExtractFinancialMetricsAsync(earningsCall);
-                analysis.StrategicInsights = await ExtractStrategicInsightsAsync(earningsCall);
-                analysis.RiskIndicators = await IdentifyRiskIndicatorsAsync(earningsCall);
-                analysis.CompetitivePositioning = await AnalyzeCompetitivePositioningAsync(earningsCall);
+                // Perform comprehensive analyses in parallel instead of 5 sequential LLM round-trips
+                var sentimentTask = AnalyzeCallSentimentAsync(earningsCall);
+                var metricsTask = ExtractFinancialMetricsAsync(earningsCall);
+                var insightsTask = ExtractStrategicInsightsAsync(earningsCall);
+                var risksTask = IdentifyRiskIndicatorsAsync(earningsCall);
+                var compTask = AnalyzeCompetitivePositioningAsync(earningsCall);
+                await Task.WhenAll(sentimentTask, metricsTask, insightsTask, risksTask, compTask);
+                analysis.SentimentAnalysis = await sentimentTask;
+                analysis.FinancialMetrics = await metricsTask;
+                analysis.StrategicInsights = await insightsTask;
+                analysis.RiskIndicators = await risksTask;
+                analysis.CompetitivePositioning = await compTask;
 
                 return analysis;
             }
@@ -64,10 +70,9 @@ namespace QuantResearchAgent.Services
             {
                 // Use Alpha Vantage API for earnings transcripts (free tier available)
                 var apiKey = Environment.GetEnvironmentVariable("ALPHA_VANTAGE_API_KEY") ?? "demo";
-                var url = $"https://www.alphavantage.co/query?function=EARNINGS&symbol={ticker}&apikey={apiKey}";
+                var url = $"https://www.alphavantage.co/query?function=EARNINGS&symbol={Uri.EscapeDataString(ticker)}&apikey={Uri.EscapeDataString(apiKey)}";
 
-                using var client = new HttpClient();
-                var response = await client.GetAsync(url);
+                using var response = await _httpClient.GetAsync(url);
 
                 if (response.IsSuccessStatusCode)
                 {

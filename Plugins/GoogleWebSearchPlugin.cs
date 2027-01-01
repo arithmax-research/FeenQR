@@ -62,36 +62,34 @@ namespace QuantResearchAgent.Plugins
                     }
                     catch (HttpRequestException ex) when (ex.Message.Contains("429") || ex.Message.Contains("Too Many Requests"))
                     {
-                        // Rate limiting - wait and retry
-                        var waitTime = (attempt + 1) * 30000; // 30, 60, 90 seconds
-                        _logger.LogWarning($"Rate limited on attempt {attempt + 1}, waiting {waitTime}ms before retry");
+                        var waitTime = (attempt + 1) * 1500; // Bounded backoff (1.5s, 3s) instead of blocking 90s on HTTP threads
+                        _logger.LogWarning("Rate limited on attempt {Attempt}, waiting {WaitMs}ms before retry", attempt + 1, waitTime);
                         
-                        if (attempt < 2) // Not the last attempt
+                        if (attempt < 1)
                         {
                             await Task.Delay(waitTime);
                         }
                         else
                         {
                             _logger.LogError("Max retry attempts reached due to rate limiting");
-                            throw;
+                            throw new HttpRequestException("Google Search rate limited (429).");
                         }
                     }
                     catch (Exception ex) when ((ex.Data.Contains("StatusCode") && ex.Data["StatusCode"]?.ToString() == "429") || 
                                                ex.Message.Contains("429") || 
                                                ex.Message.Contains("Too Many Requests"))
                     {
-                        // Alternative rate limiting detection
-                        var waitTime = (attempt + 1) * 30000; // 30, 60, 90 seconds
-                        _logger.LogWarning($"Rate limited on attempt {attempt + 1}, waiting {waitTime}ms before retry. Error: {ex.Message}");
+                        var waitTime = (attempt + 1) * 1500;
+                        _logger.LogWarning("Rate limited on attempt {Attempt}, waiting {WaitMs}ms before retry: {Error}", attempt + 1, waitTime, QuantResearchAgent.Services.SafeProcessRunner.ScrubSecrets(ex.Message));
                         
-                        if (attempt < 2) // Not the last attempt
+                        if (attempt < 1)
                         {
                             await Task.Delay(waitTime);
                         }
                         else
                         {
                             _logger.LogError("Max retry attempts reached due to rate limiting");
-                            throw;
+                            throw new HttpRequestException("Google Search rate limited (429).");
                         }
                     }
                 }

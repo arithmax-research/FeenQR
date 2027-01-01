@@ -114,7 +114,9 @@ namespace QuantResearchAgent.Services
                 // Calculate percentage change
                 if (data.CurrentPrice > 0 && data.Change24h != 0)
                 {
-                    data.ChangePercent24h = (double)(data.Change24h / data.CurrentPrice) * 100;
+                    var prevClose = data.CurrentPrice - data.Change24h;
+                    if (prevClose > 0)
+                        data.ChangePercent24h = (double)(data.Change24h / prevClose) * 100;
                 }
 
                 return data.CurrentPrice > 0 ? data : null;

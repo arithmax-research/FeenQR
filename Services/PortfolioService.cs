@@ -9,6 +9,7 @@ public class PortfolioService
     private readonly ILogger<PortfolioService> _logger;
     private readonly MarketDataService _marketDataService;
     private readonly ConcurrentDictionary<string, Position> _positions = new();
+    private readonly object _stateLock = new();
     private readonly List<PortfolioMetrics> _metricsHistory = new();
     private double _cashBalance = 100000; // Starting with $100k
     private readonly List<double> _portfolioValues = new();
@@ -53,28 +54,35 @@ public class PortfolioService
                 totalPnL += position.UnrealizedPnL;
             }
             
-            _portfolioValues.Add(totalValue);
-            
-            var metrics = new PortfolioMetrics
+            PortfolioMetrics metrics;
+            lock (_stateLock)
             {
-                TotalValue = totalValue,
-                TotalPnL = totalPnL,
-                TotalPnLPercent = totalValue > 0 ? (totalPnL / (totalValue - totalPnL)) * 100 : 0,
-                DailyReturn = CalculateDailyReturn(),
-                Volatility = CalculateVolatility(),
-                SharpeRatio = CalculateSharpeRatio(),
-                MaxDrawdown = CalculateMaxDrawdown(),
-                WinningTrades = CountWinningTrades(),
-                LosingTrades = CountLosingTrades(),
-                CalculatedAt = DateTime.UtcNow
-            };
-            
-            _metricsHistory.Add(metrics);
-            
-            // Keep only last 1000 metrics
-            if (_metricsHistory.Count > 1000)
-            {
-                _metricsHistory.RemoveAt(0);
+                _portfolioValues.Add(totalValue);
+                if (_portfolioValues.Count > 1000)
+                {
+                    _portfolioValues.RemoveRange(0, _portfolioValues.Count - 1000);
+                }
+
+                var costBasis = totalValue - totalPnL;
+                metrics = new PortfolioMetrics
+                {
+                    TotalValue = totalValue,
+                    TotalPnL = totalPnL,
+                    TotalPnLPercent = totalValue > 0 && Math.Abs(costBasis) > 1e-9 ? (totalPnL / costBasis) * 100 : 0,
+                    DailyReturn = CalculateDailyReturn(),
+                    Volatility = CalculateVolatility(),
+                    SharpeRatio = CalculateSharpeRatio(),
+                    MaxDrawdown = CalculateMaxDrawdown(),
+                    WinningTrades = CountWinningTrades(),
+                    LosingTrades = CountLosingTrades(),
+                    CalculatedAt = DateTime.UtcNow
+                };
+
+                _metricsHistory.Add(metrics);
+                if (_metricsHistory.Count > 1000)
+                {
+                    _metricsHistory.RemoveAt(0);
+                }
             }
             
             _logger.LogInformation("Portfolio metrics calculated: Value=${TotalValue:F2}, P&L={TotalPnL:F2} ({TotalPnLPercent:F2}%)", 

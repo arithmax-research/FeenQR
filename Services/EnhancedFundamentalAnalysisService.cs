@@ -24,6 +24,27 @@ public class EnhancedFundamentalAnalysisService
     private readonly AchestService _achestService;
     private readonly ILogger<EnhancedFundamentalAnalysisService> _logger;
     private readonly LLMRouterService _llmService;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime ExpiresAt, EnhancedCompanyOverview Data)> _overviewCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime ExpiresAt, EnhancedValuationAnalysis Data)> _valuationCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly TimeSpan FundamentalCacheTtl = TimeSpan.FromMinutes(5);
+    private const int MaxFundamentalCacheEntries = 500;
+
+    private async Task<T?> TryFetchAsync<T>(Func<Task<T>> fetch, string providerName, string symbol)
+    {
+        try { return await fetch(); }
+        catch (Exception ex)
+        {
+            _logger.LogDebug("Fundamental provider {Provider} skipped for {Symbol}: {Message}", providerName, symbol, ex.Message);
+            return default;
+        }
+    }
+
+    private static void TrimCache<T>(System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime ExpiresAt, T Data)> cache)
+    {
+        if (cache.Count <= MaxFundamentalCacheEntries) return;
+        foreach (var k in cache.OrderBy(kv => kv.Value.ExpiresAt).Take(cache.Count - MaxFundamentalCacheEntries + 50).Select(kv => kv.Key).ToList())
+            cache.TryRemove(k, out _);
+    }
 
     public EnhancedFundamentalAnalysisService(
         AlphaVantageService alphaVantageService,
@@ -62,36 +83,51 @@ public class EnhancedFundamentalAnalysisService
     /// </summary>
     public async Task<EnhancedCompanyOverview> GetComprehensiveCompanyOverviewAsync(string symbol)
     {
+        var normSymbol = symbol?.Trim().ToUpperInvariant() ?? string.Empty;
+        if (_overviewCache.TryGetValue(normSymbol, out var cachedOverview) && cachedOverview.ExpiresAt > DateTime.UtcNow)
+            return cachedOverview.Data;
+
         try
         {
-            // Get data from multiple sources in parallel
-            var fmpProfileTask = _fmpService.GetCompanyProfileAsync(symbol);
-            var fmpKeyMetricsTask = _fmpService.GetKeyMetricsAsync(symbol, 1); // Get latest metrics
-            var fmpRatiosTask = _fmpService.GetFinancialRatiosAsync(symbol, 1); // Get latest ratios
-            var fmpQuoteTask = _fmpService.GetQuoteAsync(symbol);
-            var finnhubMetricsTask = _finnhubService.GetCompanyMetricsAsync(symbol);
-            var tiingoMetadataTask = _tiingoService.GetDailyMetadataAsync(symbol);
-            var alphaVantageOverviewTask = _alphaVantageService.GetCompanyOverviewAsync(symbol);
-            var yfinanceTask = _yfinanceService.GetFundamentalsAsync(symbol);
-            var alpacaMarketDataTask = _alpacaService.GetMarketDataAsync(symbol);
-            var betaTask = _achestService.GetBetaAsync(symbol);
+            // Phase 1: Primary sources only (FMP/Achest) — avoid firing 10+ redundant provider calls when primary succeeds.
+            var fmpProfileTask = TryFetchAsync(() => _fmpService.GetCompanyProfileAsync(normSymbol), "FMP.Profile", normSymbol);
+            var fmpKeyMetricsTask = TryFetchAsync(() => _fmpService.GetKeyMetricsAsync(normSymbol, 1), "FMP.KeyMetrics", normSymbol);
+            var fmpRatiosTask = TryFetchAsync(() => _fmpService.GetFinancialRatiosAsync(normSymbol, 1), "FMP.Ratios", normSymbol);
+            var fmpQuoteTask = TryFetchAsync(() => _fmpService.GetQuoteAsync(normSymbol), "FMP.Quote", normSymbol);
+            var betaTask = TryFetchAsync(() => _achestService.GetBetaAsync(normSymbol), "Achest.Beta", normSymbol);
 
-            await Task.WhenAll(fmpProfileTask, fmpKeyMetricsTask, fmpRatiosTask, fmpQuoteTask, finnhubMetricsTask, tiingoMetadataTask, alphaVantageOverviewTask, yfinanceTask, alpacaMarketDataTask, betaTask);
+            await Task.WhenAll(fmpProfileTask, fmpKeyMetricsTask, fmpRatiosTask, fmpQuoteTask, betaTask);
 
             var fmpProfile = await fmpProfileTask;
             var fmpKeyMetrics = await fmpKeyMetricsTask;
             var fmpRatios = await fmpRatiosTask;
             var fmpQuote = await fmpQuoteTask;
-            var finnhubMetrics = await finnhubMetricsTask;
-            var tiingoMetadata = await tiingoMetadataTask;
-            var alphaVantageOverview = await alphaVantageOverviewTask;
-            var yfinance = await yfinanceTask;
-            var alpacaData = await alpacaMarketDataTask;
             var achestBeta = await betaTask;
 
-            // Get the first key metrics result
             var keyMetrics = fmpKeyMetrics?.FirstOrDefault();
             var ratios = fmpRatios?.FirstOrDefault();
+
+            // Phase 2: Query secondary fallback providers ONLY when primary data is incomplete.
+            bool needsFallback = fmpProfile == null || keyMetrics == null || fmpQuote == null ||
+                                 (keyMetrics.PeRatio ?? 0m) <= 0m || string.IsNullOrWhiteSpace(fmpProfile.CompanyName);
+            FinnhubMetrics? finnhubMetrics = null;
+            TiingoDailyData? tiingoMetadata = null;
+            AlphaVantageCompanyOverview? alphaVantageOverview = null;
+            YFinanceFundamentals? yfinance = null;
+
+            if (needsFallback)
+            {
+                var finnhubMetricsTask = TryFetchAsync(() => _finnhubService.GetCompanyMetricsAsync(normSymbol), "Finnhub", normSymbol);
+                var tiingoMetadataTask = TryFetchAsync(() => _tiingoService.GetDailyMetadataAsync(normSymbol), "Tiingo", normSymbol);
+                var alphaVantageOverviewTask = TryFetchAsync(() => _alphaVantageService.GetCompanyOverviewAsync(normSymbol), "AlphaVantage", normSymbol);
+                var yfinanceTask = TryFetchAsync(() => _yfinanceService.GetFundamentalsAsync(normSymbol), "YFinance", normSymbol);
+
+                await Task.WhenAll(finnhubMetricsTask, tiingoMetadataTask, alphaVantageOverviewTask, yfinanceTask);
+                finnhubMetrics = await finnhubMetricsTask;
+                tiingoMetadata = await tiingoMetadataTask;
+                alphaVantageOverview = await alphaVantageOverviewTask;
+                yfinance = await yfinanceTask;
+            }
 
             _logger.LogInformation($"Data sources for {symbol} - FMP: {fmpProfile != null}, Finnhub: {finnhubMetrics != null}, Tiingo: {tiingoMetadata != null}, AlphaVantage: {alphaVantageOverview != null}, YFinance: {yfinance != null}");
 
@@ -116,8 +152,8 @@ public class EnhancedFundamentalAnalysisService
                 // PEG Ratio - penta fallback: FMP -> Finnhub -> Tiingo -> Alpha Vantage -> YFinance
                 PEGRatio = (ratios?.PriceEarningsToGrowthRatio ?? 0m) > 0 ? ratios.PriceEarningsToGrowthRatio : ((finnhubMetrics?.PEGRatio ?? 0m) > 0 ? finnhubMetrics.PEGRatio.Value : ((tiingoMetadata?.PEGRatio ?? 0m) > 0 ? tiingoMetadata.PEGRatio.Value : (ParseDecimal(alphaVantageOverview?.PEGRatio) > 0 ? ParseDecimal(alphaVantageOverview?.PEGRatio) : (yfinance?.PegRatio ?? 0m)))),
                 
-                BookValue = keyMetrics?.BookValuePerShare ?? ((tiingoMetadata?.PriceToBook ?? 0m) > 0 ? tiingoMetadata.PriceToBook.Value : (ParseDecimal(alphaVantageOverview?.BookValue) > 0 ? ParseDecimal(alphaVantageOverview?.BookValue) : (yfinance?.PriceToBook ?? 0m))),
-                DividendPerShare = keyMetrics?.DividendYield ?? (tiingoMetadata?.DividendPerShare ?? (ParseDecimal(alphaVantageOverview?.DividendPerShare) > 0 ? ParseDecimal(alphaVantageOverview?.DividendPerShare) : 0m)),
+                BookValue = keyMetrics?.BookValuePerShare ?? (ParseDecimal(alphaVantageOverview?.BookValue) > 0 ? ParseDecimal(alphaVantageOverview?.BookValue) : 0m),
+                DividendPerShare = (tiingoMetadata?.DividendPerShare ?? 0m) > 0 ? tiingoMetadata.DividendPerShare.Value : (ParseDecimal(alphaVantageOverview?.DividendPerShare) > 0 ? ParseDecimal(alphaVantageOverview?.DividendPerShare) : 0m),
                 DividendYield = ratios?.DividendYield ?? ((finnhubMetrics?.DividendYield ?? 0m) > 0 ? finnhubMetrics.DividendYield.Value : ((tiingoMetadata?.DividendYield ?? 0m) > 0 ? tiingoMetadata.DividendYield.Value : (ParseDecimal(alphaVantageOverview?.DividendYield) > 0 ? ParseDecimal(alphaVantageOverview?.DividendYield) : (yfinance?.DividendYield ?? 0m)))),
                 
                 // EPS - triple fallback
@@ -135,8 +171,8 @@ public class EnhancedFundamentalAnalysisService
                 QuarterlyRevenueGrowthYOY = (ParseDecimal(alphaVantageOverview?.QuarterlyRevenueGrowthYOY) > 0 ? ParseDecimal(alphaVantageOverview?.QuarterlyRevenueGrowthYOY) : (yfinance?.RevenueGrowth ?? 0m)),
                 AnalystTargetPrice = ParseDecimal(alphaVantageOverview?.AnalystTargetPrice),
                 TrailingPE = (keyMetrics?.PeRatio ?? 0m) > 0 ? keyMetrics.PeRatio.Value : (ParseDecimal(alphaVantageOverview?.PERatio) > 0 ? ParseDecimal(alphaVantageOverview?.PERatio) : ((tiingoMetadata?.PERatio ?? 0m) > 0 ? tiingoMetadata.PERatio.Value : (yfinance?.TrailingPE ?? 0m))),
-                // Forward P/E - penta fallback: FMP -> Finnhub -> Tiingo -> Alpha Vantage -> YFinance
-                ForwardPE = ((finnhubMetrics?.ForwardPE ?? 0m) > 0 ? finnhubMetrics.ForwardPE.Value : ((tiingoMetadata?.ForwardDividendYield ?? 0m) > 0 ? tiingoMetadata.ForwardDividendYield.Value : (ParseDecimal(alphaVantageOverview?.ForwardPE) > 0 ? ParseDecimal(alphaVantageOverview?.ForwardPE) : (yfinance?.ForwardPE ?? 0m)))),
+                // Forward P/E - Finnhub -> Alpha Vantage -> YFinance (never map ForwardDividendYield to ForwardPE)
+                ForwardPE = ((finnhubMetrics?.ForwardPE ?? 0m) > 0 ? finnhubMetrics.ForwardPE.Value : (ParseDecimal(alphaVantageOverview?.ForwardPE) > 0 ? ParseDecimal(alphaVantageOverview?.ForwardPE) : (yfinance?.ForwardPE ?? 0m))),
                 PriceToSalesRatioTTM = keyMetrics?.PriceToSalesRatio ?? ((finnhubMetrics?.PriceToSales ?? 0m) > 0 ? finnhubMetrics.PriceToSales.Value : ((tiingoMetadata?.PriceToSales ?? 0m) > 0 ? tiingoMetadata.PriceToSales.Value : (ParseDecimal(alphaVantageOverview?.PriceToSalesRatioTTM) > 0 ? ParseDecimal(alphaVantageOverview?.PriceToSalesRatioTTM) : (yfinance?.PriceToSalesTrailing12Months ?? 0m)))),
                 PriceToBookRatio = keyMetrics?.PbRatio ?? ((finnhubMetrics?.PriceToBook ?? 0m) > 0 ? finnhubMetrics.PriceToBook.Value : ((tiingoMetadata?.PriceToBook ?? 0m) > 0 ? tiingoMetadata.PriceToBook.Value : (ParseDecimal(alphaVantageOverview?.PriceToBookRatio) > 0 ? ParseDecimal(alphaVantageOverview?.PriceToBookRatio) : (yfinance?.PriceToBook ?? 0m)))),
                 EVToRevenue = (keyMetrics?.EvToSales ?? 0m) > 0 ? keyMetrics.EvToSales.Value : ((finnhubMetrics?.EVToRevenue ?? 0m) > 0 ? finnhubMetrics.EVToRevenue.Value : ((tiingoMetadata?.EVToRevenue ?? 0m) > 0 ? tiingoMetadata.EVToRevenue.Value : (ParseDecimal(alphaVantageOverview?.EVToRevenue) > 0 ? ParseDecimal(alphaVantageOverview?.EVToRevenue) : 0m))),
@@ -156,6 +192,8 @@ public class EnhancedFundamentalAnalysisService
                 IsActivelyTrading = fmpProfile?.IsActivelyTrading ?? false
             };
 
+            _overviewCache[normSymbol] = (DateTime.UtcNow.Add(FundamentalCacheTtl), overview);
+            TrimCache(_overviewCache);
             return overview;
         }
         catch (Exception ex)
@@ -241,30 +279,37 @@ public class EnhancedFundamentalAnalysisService
     /// </summary>
     public async Task<EnhancedValuationAnalysis> GetComprehensiveValuationAnalysisAsync(string symbol)
     {
+        var normSymbol = symbol?.Trim().ToUpperInvariant() ?? string.Empty;
+        if (_valuationCache.TryGetValue(normSymbol, out var cachedVal) && cachedVal.ExpiresAt > DateTime.UtcNow)
+            return cachedVal.Data;
+
         try
         {
-            // Get data from FMP, Alpha Vantage, and Yahoo Finance in parallel
-            var fmpQuoteTask = _fmpService.GetQuoteAsync(symbol);
-            var fmpMetricsTask = _fmpService.GetKeyMetricsAsync(symbol, 1);
-            var fmpRatiosTask = _fmpService.GetFinancialRatiosAsync(symbol, 1);
-            var fmpProfileTask = _fmpService.GetCompanyProfileAsync(symbol);
-            var alphaVantageTask = _alphaVantageService.GetCompanyOverviewAsync(symbol);
-            var yfinanceTask = _yfinanceService.GetFundamentalsAsync(symbol);
-            // Analyst-sourced valuation inputs from achest.
-            var fairValueTask = _achestService.GetFairValueAsync(symbol);
-            var priceTargetTask = _achestService.GetPriceTargetAsync(symbol);
+            // Phase 1: Primary sources only (FMP/Achest; removed unused fmpProfileTask)
+            var fmpQuoteTask = TryFetchAsync(() => _fmpService.GetQuoteAsync(normSymbol), "FMP.Quote", normSymbol);
+            var fmpMetricsTask = TryFetchAsync(() => _fmpService.GetKeyMetricsAsync(normSymbol, 1), "FMP.Metrics", normSymbol);
+            var fmpRatiosTask = TryFetchAsync(() => _fmpService.GetFinancialRatiosAsync(normSymbol, 1), "FMP.Ratios", normSymbol);
+            var fairValueTask = TryFetchAsync(() => _achestService.GetFairValueAsync(normSymbol), "Achest.FairValue", normSymbol);
+            var priceTargetTask = TryFetchAsync(() => _achestService.GetPriceTargetAsync(normSymbol), "Achest.PriceTarget", normSymbol);
 
-            await Task.WhenAll(fmpQuoteTask, fmpMetricsTask, fmpRatiosTask, fmpProfileTask, alphaVantageTask, yfinanceTask, fairValueTask, priceTargetTask);
+            await Task.WhenAll(fmpQuoteTask, fmpMetricsTask, fmpRatiosTask, fairValueTask, priceTargetTask);
 
             var analystFairValue = await fairValueTask;
             var analystTarget = await priceTargetTask;
-
             var quote = await fmpQuoteTask;
             var metrics = (await fmpMetricsTask)?.FirstOrDefault();
             var ratios = (await fmpRatiosTask)?.FirstOrDefault();
-            var profile = await fmpProfileTask;
-            var alphaVantageOverview = await alphaVantageTask;
-            var yfinance = await yfinanceTask;
+
+            AlphaVantageCompanyOverview? alphaVantageOverview = null;
+            YFinanceFundamentals? yfinance = null;
+            if (quote == null || metrics == null || ratios == null || (quote.Price <= 0))
+            {
+                var alphaVantageTask = TryFetchAsync(() => _alphaVantageService.GetCompanyOverviewAsync(normSymbol), "AlphaVantage", normSymbol);
+                var yfinanceTask = TryFetchAsync(() => _yfinanceService.GetFundamentalsAsync(normSymbol), "YFinance", normSymbol);
+                await Task.WhenAll(alphaVantageTask, yfinanceTask);
+                alphaVantageOverview = await alphaVantageTask;
+                yfinance = await yfinanceTask;
+            }
 
             _logger.LogInformation($"Valuation data sources for {symbol} - FMP Quote: {quote != null}, FMP Metrics: {metrics != null}, FMP Ratios: {ratios != null}, AlphaVantage: {alphaVantageOverview != null}, YFinance: {yfinance != null}");
 
@@ -312,8 +357,8 @@ public class EnhancedFundamentalAnalysisService
                 AnalysisDate = DateTime.UtcNow
             };
 
-            // Calculate additional metrics
-            analysis.UpsidePotential = analysis.AnalystTargetPrice > 0 ?
+            // Calculate additional metrics (guard against CurrentPrice == 0 DivideByZero)
+            analysis.UpsidePotential = analysis.AnalystTargetPrice > 0 && analysis.CurrentPrice > 0 ?
                 ((analysis.AnalystTargetPrice - analysis.CurrentPrice) / analysis.CurrentPrice) * 100 : 0;
 
             analysis.DistanceFrom52WeekHigh = analysis.FiftyTwoWeekHigh > 0 ?
@@ -438,6 +483,8 @@ public class EnhancedFundamentalAnalysisService
                 interestCoverage = Math.Round(analysis.InterestCoverage, 2)
             };
 
+            _valuationCache[normSymbol] = (DateTime.UtcNow.Add(FundamentalCacheTtl), analysis);
+            TrimCache(_valuationCache);
             return analysis;
         }
         catch (Exception ex)

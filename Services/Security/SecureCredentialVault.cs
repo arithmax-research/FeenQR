@@ -417,7 +417,15 @@ public sealed class SecureCredentialVault
 
         var tmp = _vaultPath + $".tmp.{Guid.NewGuid():N}";
         var json = JsonSerializer.Serialize(_envelope, JsonOpts);
+        if (!OperatingSystem.IsWindows() && !string.IsNullOrEmpty(dir))
+        {
+            try { File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); } catch { }
+        }
         File.WriteAllText(tmp, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        if (!OperatingSystem.IsWindows())
+        {
+            try { File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+        }
         File.Move(tmp, _vaultPath, overwrite: true);
     }
 

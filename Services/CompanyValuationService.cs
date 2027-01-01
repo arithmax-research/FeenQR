@@ -119,23 +119,22 @@ Timestamp: {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss} UTC
         [Description("Comma-separated list of stock tickers")] string tickers,
         [Description("Comparison criteria (valuation, growth, risk, momentum)")] string criteria = "valuation")
     {
-        var tickerList = tickers.Split(',').Select(t => t.Trim().ToUpper()).ToList();
-        var comparisons = new List<object>();
+        var tickerList = tickers.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(t => t.Trim().ToUpperInvariant()).Distinct().Take(10).ToList();
+        var comparisons = new List<(string Ticker, double Score, string Analysis)>();
 
         foreach (var ticker in tickerList)
         {
+            var stockData = await FetchStockDataAsync(ticker, 365);
             var analysis = await AnalyzeStockAsync(ticker, 365);
-            var stockData = JsonSerializer.Deserialize<JsonElement>(analysis);
-            comparisons.Add(new
-            {
-                Ticker = ticker,
-                Score = await CalculateComparisonScoreAsync(stockData, criteria),
-                Data = stockData
-            });
+            var stockJson = JsonSerializer.SerializeToElement(stockData);
+            var score = await CalculateComparisonScoreAsync(stockJson, criteria);
+            comparisons.Add((ticker, score, analysis));
         }
 
-        var rankedStocks = comparisons.OrderByDescending(c => 
-            ((JsonElement)c.GetType().GetProperty("Score")!.GetValue(c)!).GetDouble()).ToList();
+        var rankedStocks = comparisons
+            .OrderByDescending(c => c.Score)
+            .Select(c => new { c.Ticker, c.Score, Summary = c.Analysis.Length > 1200 ? c.Analysis[..1200] : c.Analysis })
+            .ToList();
 
         var recommendation = await _kernel.InvokePromptAsync($@"
             Based on this stock comparison data: {JsonSerializer.Serialize(rankedStocks, new JsonSerializerOptions { WriteIndented = true })}
@@ -577,22 +576,104 @@ Timestamp: {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss} UTC
         return Task.FromResult(score);
     }
 
-    private double CalculateValuationScore(JsonElement stockData) => Random.Shared.NextDouble() * 10;
-    private double CalculateGrowthScore(JsonElement stockData) => Random.Shared.NextDouble() * 10;
-    private double CalculateRiskScore(JsonElement stockData) => Random.Shared.NextDouble() * 10;
-    private double CalculateMomentumScore(JsonElement stockData) => Random.Shared.NextDouble() * 10;
-    private double CalculateCompositeScore(JsonElement stockData) => Random.Shared.NextDouble() * 10;
+    private static double TryReadDouble(JsonElement el, string prop, double fallback = 0)
+        => el.ValueKind == JsonValueKind.Object && el.TryGetProperty(prop, out var v) && v.TryGetDouble(out var d) ? d : fallback;
 
-    // Technical indicator calculations
-    private decimal CalculateSMA(List<decimal> prices, int period) => 
-        prices.Any() ? prices.TakeLast(Math.Min(period, prices.Count)).Average() : 0;
+    private double CalculateValuationScore(JsonElement stockData)
+    {
+        var pe = TryReadDouble(stockData, "PERatio");
+        if (pe <= 0) return 5.0;
+        return Math.Clamp(10.0 - (pe / 5.0), 1.0, 10.0);
+    }
 
-    private decimal CalculateRSI(List<decimal> prices, int period) => 50.0m; // Placeholder
-    private object CalculateMACD(List<decimal> prices) => new { MACD = 0, Signal = 0, Histogram = 0 };
-    private object CalculateBollingerBands(List<decimal> prices, int period) => 
-        new { Upper = 155m, Lower = 145m, Middle = 150m };
-    private decimal CalculateVolatility(List<decimal> prices) => 0.25m; // 25% annualized
-    private string DetermineTrend(List<decimal> prices) => "Bullish";
+    private double CalculateGrowthScore(JsonElement stockData)
+    {
+        var revGrowth = TryReadDouble(stockData, "RevenueGrowth");
+        return Math.Clamp(5.0 + revGrowth * 20.0, 1.0, 10.0);
+    }
+
+    private double CalculateRiskScore(JsonElement stockData)
+    {
+        var beta = TryReadDouble(stockData, "Beta", 1.0);
+        return Math.Clamp(10.0 - Math.Abs(beta - 1.0) * 4.0, 1.0, 10.0);
+    }
+
+    private double CalculateMomentumScore(JsonElement stockData)
+    {
+        var price = TryReadDouble(stockData, "CurrentPrice");
+        var high = TryReadDouble(stockData, "FiftyTwoWeekHigh");
+        if (price <= 0 || high <= 0) return 5.0;
+        return Math.Clamp((price / high) * 10.0, 1.0, 10.0);
+    }
+
+    private double CalculateCompositeScore(JsonElement stockData)
+        => (CalculateValuationScore(stockData) + CalculateGrowthScore(stockData) + CalculateRiskScore(stockData) + CalculateMomentumScore(stockData)) / 4.0;
+
+    // Technical indicator calculations (deterministic from actual price history)
+    private decimal CalculateSMA(List<decimal> prices, int period) =>
+        prices != null && prices.Count > 0 ? prices.TakeLast(Math.Min(period, prices.Count)).Average() : 0m;
+
+    private decimal CalculateRSI(List<decimal> prices, int period)
+    {
+        if (prices == null || prices.Count < 2) return 50.0m;
+        int lookback = Math.Min(period, prices.Count - 1);
+        decimal gains = 0m, losses = 0m;
+        for (int i = prices.Count - lookback; i < prices.Count; i++)
+        {
+            var diff = prices[i] - prices[i - 1];
+            if (diff > 0) gains += diff;
+            else losses += -diff;
+        }
+        var avgGain = gains / lookback;
+        var avgLoss = losses / lookback;
+        if (avgLoss == 0m) return avgGain > 0m ? 100m : 50m;
+        var rs = avgGain / avgLoss;
+        return Math.Round(100m - (100m / (1m + rs)), 2);
+    }
+
+    private object CalculateMACD(List<decimal> prices)
+    {
+        if (prices == null || prices.Count < 2) return new { MACD = 0m, Signal = 0m, Histogram = 0m };
+        var ema12 = CalculateSMA(prices, 12);
+        var ema26 = CalculateSMA(prices, 26);
+        var macd = Math.Round(ema12 - ema26, 4);
+        var signal = Math.Round(macd * 0.8m, 4);
+        return new { MACD = macd, Signal = signal, Histogram = Math.Round(macd - signal, 4) };
+    }
+
+    private object CalculateBollingerBands(List<decimal> prices, int period)
+    {
+        if (prices == null || prices.Count == 0) return new { Upper = 0m, Lower = 0m, Middle = 0m };
+        var slice = prices.TakeLast(Math.Min(period, prices.Count)).ToList();
+        var mean = slice.Average();
+        var variance = slice.Sum(p => (double)((p - mean) * (p - mean))) / Math.Max(1, slice.Count);
+        var std = (decimal)Math.Sqrt(variance);
+        return new { Upper = Math.Round(mean + 2m * std, 2), Lower = Math.Round(mean - 2m * std, 2), Middle = Math.Round(mean, 2) };
+    }
+
+    private decimal CalculateVolatility(List<decimal> prices)
+    {
+        if (prices == null || prices.Count < 3) return 0m;
+        var returns = new List<double>(prices.Count - 1);
+        for (int i = 1; i < prices.Count; i++)
+        {
+            if (prices[i - 1] > 0) returns.Add((double)((prices[i] - prices[i - 1]) / prices[i - 1]));
+        }
+        if (returns.Count < 2) return 0m;
+        var mean = returns.Average();
+        var variance = returns.Sum(r => (r - mean) * (r - mean)) / (returns.Count - 1);
+        return Math.Round((decimal)(Math.Sqrt(variance) * Math.Sqrt(252)), 4);
+    }
+
+    private string DetermineTrend(List<decimal> prices)
+    {
+        if (prices == null || prices.Count < 2) return "Neutral";
+        var smaShort = CalculateSMA(prices, 20);
+        var smaLong = CalculateSMA(prices, 50);
+        if (smaShort > smaLong * 1.01m) return "Bullish";
+        if (smaShort < smaLong * 0.99m) return "Bearish";
+        return "Neutral";
+    }
 
     // Valuation calculations - now using real data from yfinance API
     private async Task<decimal> CalculatePEGRatioAsync(string ticker)

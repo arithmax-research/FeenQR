@@ -18,8 +18,22 @@ public class MarketDataService
     private readonly LeanDataService _leanDataService;
     private readonly AchestService? _achestService;
     // ...existing code...
-    private readonly ConcurrentDictionary<string, MarketData> _marketDataCache = new();
-    private readonly ConcurrentDictionary<string, List<MarketData>> _historicalDataCache = new();
+    private readonly ConcurrentDictionary<string, MarketData> _marketDataCache = new(StringComparer.OrdinalIgnoreCase);
+    // Fetch times (the bar Timestamp is the market time, NOT when we fetched, so it can't be used for TTL).
+    private readonly ConcurrentDictionary<string, DateTime> _marketDataFetchedAt = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, DateTime> _historicalFetchedAt = new(StringComparer.OrdinalIgnoreCase);
+    private const int MaxCacheEntries = 1000;
+
+    private static void TrimCache<T>(ConcurrentDictionary<string, T> cache, ConcurrentDictionary<string, DateTime> fetchedAt)
+    {
+        if (cache.Count <= MaxCacheEntries) return;
+        foreach (var key in fetchedAt.OrderBy(kv => kv.Value).Take(cache.Count - MaxCacheEntries + 100).Select(kv => kv.Key).ToList())
+        {
+            cache.TryRemove(key, out _);
+            fetchedAt.TryRemove(key, out _);
+        }
+    }
+    private readonly ConcurrentDictionary<string, List<MarketData>> _historicalDataCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly HttpClient YahooChartClient = CreateYahooChartClient();
 
     private static HttpClient CreateYahooChartClient()
@@ -63,7 +77,7 @@ public class MarketDataService
         if (_marketDataCache.TryGetValue(symbol, out var cachedData))
         {
             // Return cached data if it's less than 1 minute old
-            if (DateTime.UtcNow - cachedData.Timestamp < TimeSpan.FromMinutes(1))
+            if (_marketDataFetchedAt.TryGetValue(symbol, out var fetchedAt) && DateTime.UtcNow - fetchedAt < TimeSpan.FromMinutes(1))
             {
                 return cachedData;
             }
@@ -74,6 +88,8 @@ public class MarketDataService
         if (marketData != null)
         {
             _marketDataCache[symbol] = marketData;
+            _marketDataFetchedAt[symbol] = DateTime.UtcNow;
+            TrimCache(_marketDataCache, _marketDataFetchedAt);
         }
 
         return marketData;
@@ -87,7 +103,7 @@ public class MarketDataService
         if (_historicalDataCache.TryGetValue(cacheKey, out var cachedData))
         {
             // Return cached data if it's less than 5 minutes old
-            if (cachedData.Any() && DateTime.UtcNow - cachedData.Last().Timestamp < TimeSpan.FromMinutes(5))
+            if (cachedData.Any() && _historicalFetchedAt.TryGetValue(cacheKey, out var histFetchedAt) && DateTime.UtcNow - histFetchedAt < TimeSpan.FromMinutes(5))
             {
                 return cachedData;
             }
@@ -98,6 +114,8 @@ public class MarketDataService
         if (historicalData != null)
         {
             _historicalDataCache[cacheKey] = historicalData;
+            _historicalFetchedAt[cacheKey] = DateTime.UtcNow;
+            TrimCache(_historicalDataCache, _historicalFetchedAt);
         }
 
         return historicalData;

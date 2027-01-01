@@ -9,10 +9,10 @@ namespace QuantResearchAgent.Services;
 /// Enhanced High-Frequency Trading Data Service
 /// Consolidated from HFT_Binance_data_fetcher/data_fetcher.py and Market_Making strategies
 /// </summary>
-public class HighFrequencyDataService
+public class HighFrequencyDataService : IDisposable
 {
     private readonly Kernel _kernel;
-    private readonly Dictionary<string, WebSocketConnection> _connections = new();
+    private readonly ConcurrentDictionary<string, WebSocketConnection> _connections = new();
     private readonly ConcurrentQueue<MarketDataPoint> _dataBuffer = new();
     private readonly Timer _dataProcessor;
     private volatile bool _isRunning;
@@ -20,7 +20,14 @@ public class HighFrequencyDataService
     public HighFrequencyDataService(Kernel kernel)
     {
         _kernel = kernel;
-        _dataProcessor = new Timer(ProcessDataBuffer, null, TimeSpan.FromMilliseconds(100), TimeSpan.FromMilliseconds(100));
+        // Start paused so no 100ms timer ticks run while 0 streams are active.
+        _dataProcessor = new Timer(ProcessDataBuffer, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+    }
+
+    public void Dispose()
+    {
+        _isRunning = false;
+        _dataProcessor.Dispose();
     }
 
     [KernelFunction]
@@ -34,6 +41,7 @@ public class HighFrequencyDataService
         {
             var symbolList = symbols.Split(',').Select(s => s.Trim().ToUpper()).ToList();
             _isRunning = true;
+            _dataProcessor.Change(TimeSpan.FromMilliseconds(Math.Max(50, intervalMs)), TimeSpan.FromMilliseconds(Math.Max(50, intervalMs)));
 
             foreach (var symbol in symbolList)
             {

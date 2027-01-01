@@ -133,7 +133,7 @@ public class FinancialModelingPrepService
         {
             try
             {
-                var bars = await _achest.GetBarsAsync(symbol, DateTime.UtcNow.Date.AddDays(-14), DateTime.UtcNow.Date.AddDays(1));
+                var bars = await _achest.GetBarsAsync(symbol, DateTime.UtcNow.Date.AddDays(-365), DateTime.UtcNow.Date.AddDays(1));
                 if (bars.Count > 0)
                 {
                     var last = bars[^1];

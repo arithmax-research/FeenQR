@@ -386,32 +386,16 @@ public class YouTubeAnalysisService
 
             _logger.LogDebug("Using transcript script at: {ScriptPath}", scriptPath);
 
-            var process = new System.Diagnostics.Process
-            {
-                StartInfo = new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = "python3",
-                    Arguments = $"\"{scriptPath}\" {videoId}",
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                }
-            };
-
-            process.Start();
-            var outputTask = process.StandardOutput.ReadToEndAsync();
-            var errorTask = process.StandardError.ReadToEndAsync();
-            await process.WaitForExitAsync();
-            var output = await outputTask;
-            var error = await errorTask;
+            if (!SafeProcessRunner.IsValidVideoId(videoId))
+                throw new ArgumentException("Invalid video id", nameof(videoId));
+            var (exitCode, output, error) = await SafeProcessRunner.RunAsync("python3", new[] { scriptPath, videoId }, TimeSpan.FromSeconds(90));
 
             if (!string.IsNullOrEmpty(error))
             {
                 _logger.LogWarning("yt-dlp stderr: {Error}", error);
             }
 
-            if (process.ExitCode == 0 && !string.IsNullOrWhiteSpace(output))
+            if (exitCode == 0 && !string.IsNullOrWhiteSpace(output))
             {
                 var result = JsonSerializer.Deserialize<PythonTranscriptResult>(output);
                 if (result?.Success == true && !string.IsNullOrEmpty(result.Transcript))

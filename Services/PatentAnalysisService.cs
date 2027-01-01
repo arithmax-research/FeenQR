@@ -90,9 +90,10 @@ namespace QuantResearchAgent.Services
                 _logger.LogInformation($"Querying Google for patent search: {url}");
 
                 // Set user agent to avoid blocking
-                _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (compatible; PatentSearch/1.0)");
+                using var patentRequest = new HttpRequestMessage(HttpMethod.Get, url);
+                patentRequest.Headers.UserAgent.ParseAdd("Mozilla/5.0 (compatible; PatentSearch/1.0)");
 
-                var response = await _httpClient.GetAsync(url);
+                using var response = await _httpClient.SendAsync(patentRequest);
                 if (!response.IsSuccessStatusCode)
                 {
                     _logger.LogWarning($"Google search returned {response.StatusCode}");

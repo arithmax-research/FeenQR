@@ -45,9 +45,13 @@ namespace Feen.Services
             
             try
             {
-                // Use Polygon.io options API or similar
-                var url = $"https://api.polygon.io/v3/trades/{symbol}?limit=1000&apiKey={_apiKey}";
-                var response = await _httpClient.GetStringAsync(url);
+                var url = $"https://api.polygon.io/v3/trades/{Uri.EscapeDataString(symbol)}?limit=1000";
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                if (!string.IsNullOrWhiteSpace(_apiKey))
+                    req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", _apiKey);
+                using var httpResp = await _httpClient.SendAsync(req);
+                httpResp.EnsureSuccessStatusCode();
+                var response = await httpResp.Content.ReadAsStringAsync();
                 var data = JsonSerializer.Deserialize<JsonElement>(response);
                 
                 var analysis = new OptionsFlowAnalysis

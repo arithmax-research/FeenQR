@@ -29,26 +29,13 @@ public class RealNewsService
                 return new RealNewsResult { Success = false, Error = "Python script not found" };
             }
 
-            var process = new Process
+            if (!SafeProcessRunner.IsValidSymbol(ticker))
             {
-                StartInfo = new ProcessStartInfo
-                {
-                    FileName = "python3",
-                    Arguments = $"{pythonScript} --asset {ticker}",
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    CreateNoWindow = true,
-                    WorkingDirectory = Directory.GetCurrentDirectory()
-                }
-            };
+                return new RealNewsResult { Success = false, Error = "Invalid ticker" };
+            }
+            var (exitCode, output, error) = await SafeProcessRunner.RunAsync("python3", new[] { pythonScript, "--asset", ticker }, TimeSpan.FromSeconds(90), workingDirectory: Directory.GetCurrentDirectory());
 
-            process.Start();
-            var output = await process.StandardOutput.ReadToEndAsync();
-            var error = await process.StandardError.ReadToEndAsync();
-            await process.WaitForExitAsync();
-
-            if (process.ExitCode == 0 && !string.IsNullOrEmpty(output))
+            if (exitCode == 0 && !string.IsNullOrEmpty(output))
             {
                 var result = ParsePythonOutput(output, ticker);
                 if (result.Success)
@@ -102,7 +89,7 @@ public class RealNewsService
             result.NewsArticles = ExtractNewsArticles(output);
 
             // Extract overall label
-            var labelMatch = Regex.Match(output, @"Overall Label:\s*[POSITIVE]\s*(\w+)|[NEGATIVE]\s*(\w+)|[NEUTRAL]\s*(\w+)", RegexOptions.IgnoreCase);
+            var labelMatch = Regex.Match(output, @"Overall Label:\s*\[?(POSITIVE|NEGATIVE|NEUTRAL)\]?\s*(\w+)?", RegexOptions.IgnoreCase);
             if (labelMatch.Success)
             {
                 result.SentimentLabel = labelMatch.Groups[1].Value + labelMatch.Groups[2].Value + labelMatch.Groups[3].Value;
@@ -137,7 +124,7 @@ public class RealNewsService
         try
         {
             // Extract individual articles from the output
-            var articlePattern = @"\*\*(\d+)\.\s*([POSITIVE]|[NEGATIVE]|[NEUTRAL])\s*([^*]+)\*\*\s* Title:\s*([^\n]+)\s*Publisher:\s*([^\n]+)\s*ANALYSIS: Sentiment Score:\s*(-?\d+\.?\d*)\s*URL: URL:\s*([^\n]+)";
+            var articlePattern = @"\*\*(\d+)\.\s*(\[POSITIVE\]|\[NEGATIVE\]|\[NEUTRAL\])\s*([^*]+)\*\*\s* Title:\s*([^\n]+)\s*Publisher:\s*([^\n]+)\s*ANALYSIS: Sentiment Score:\s*(-?\d+\.?\d*)\s*URL: URL:\s*([^\n]+)";
             var matches = Regex.Matches(output, articlePattern, RegexOptions.IgnoreCase | RegexOptions.Multiline);
 
             foreach (Match match in matches)

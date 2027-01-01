@@ -22,15 +22,15 @@ public class AchestService
     /// Entries are removed on completion so subsequent calls re-fetch.
     /// </summary>
     private readonly Dictionary<string, Task<System.Text.Json.JsonElement?>> _inflightEulerpool
-        = new();
+        = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// Short-lived cache that keeps successful Eulerpool responses in memory
-    /// for a few seconds so that back-to-back requests (e.g. from different
-    /// fallback chains that fire sequentially rather than in parallel) avoid
-    /// redundant network calls.
+    /// Short-lived bounded cache that keeps successful Eulerpool responses in memory.
     /// </summary>
-    private readonly Dictionary<string, CachedEulerpoolResult> _eulerpoolCache = new();
+    private readonly Dictionary<string, CachedEulerpoolResult> _eulerpoolCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime ExpiresAt, MarketData Quote)> _quoteCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime ExpiresAt, List<AchestBar> Bars)> _benchmarkCache = new(StringComparer.OrdinalIgnoreCase);
+    private const int MaxEulerpoolCacheEntries = 2000;
 
     /// <summary>Duration to keep a successful Eulerpool result in cache (5 minutes).</summary>
     internal static readonly TimeSpan EulerpoolCacheTtl = TimeSpan.FromMinutes(5);
@@ -57,6 +57,12 @@ public class AchestService
     /// </summary>
     public async Task<MarketData?> GetQuoteAsync(string symbol, string resolution = "daily", CancellationToken ct = default)
     {
+        var quoteKey = $"{symbol?.Trim()}|{resolution}";
+        if (_quoteCache.TryGetValue(quoteKey, out var cachedQuote) && cachedQuote.ExpiresAt > DateTime.UtcNow)
+        {
+            return cachedQuote.Quote;
+        }
+
         try
         {
             var bars = await _client.GetDataAsync(symbol, DateTime.UtcNow.Date.AddDays(-14), DateTime.UtcNow.Date.AddDays(1), resolution, "auto", ct).ConfigureAwait(false);
@@ -70,7 +76,7 @@ public class AchestService
             var change = previous != null ? latest.Close - previous.Close : latest.Close - latest.Open;
             var changePct = previous != null && previous.Close != 0 ? (change / previous.Close) * 100 : 0;
 
-            return new MarketData
+            var quote = new MarketData
             {
                 Symbol = string.IsNullOrWhiteSpace(latest.Symbol) ? symbol : latest.Symbol,
                 Price = latest.Close,
@@ -83,6 +89,13 @@ public class AchestService
                 Timestamp = latest.Timestamp,
                 Source = "achest",
             };
+            if (_quoteCache.Count >= 1000)
+            {
+                foreach (var k in _quoteCache.OrderBy(kv => kv.Value.ExpiresAt).Take(100).Select(kv => kv.Key).ToList())
+                    _quoteCache.TryRemove(k, out _);
+            }
+            _quoteCache[quoteKey] = (DateTime.UtcNow.AddSeconds(30), quote);
+            return quote;
         }
         catch (Exception ex)
         {
@@ -160,7 +173,20 @@ public class AchestService
             {
                 return 1.0;
             }
-            benchBars = await _client.GetDataAsync(benchmark, start, end, "daily", "auto", ct).ConfigureAwait(false);
+            var benchKey = $"{benchmark}|{lookbackDays}";
+            if (_benchmarkCache.TryGetValue(benchKey, out var cachedBench) && cachedBench.ExpiresAt > DateTime.UtcNow)
+            {
+                benchBars = cachedBench.Bars;
+            }
+            else
+            {
+                benchBars = await _client.GetDataAsync(benchmark, start, end, "daily", "auto", ct).ConfigureAwait(false);
+                if (benchBars.Count >= 30)
+                {
+                    if (_benchmarkCache.Count > 32) _benchmarkCache.Clear();
+                    _benchmarkCache[benchKey] = (DateTime.UtcNow.AddHours(1), benchBars);
+                }
+            }
             if (benchBars.Count < 30)
             {
                 return null;
@@ -375,7 +401,7 @@ public class AchestService
             }
         }
 
-        // 2. Deduplicate in-flight requests for the same path.
+        // 2. Deduplicate in-flight requests for the same path (decoupled from individual caller cancellation so one cancel doesn't poison others).
         Task<System.Text.Json.JsonElement?> pendingTask = default;
         lock (_inflightEulerpool)
         {
@@ -384,8 +410,7 @@ public class AchestService
                 : null;
             if (pendingTask == null)
             {
-                // Register this call as the shared task for this path.
-                pendingTask = DedupEulerpoolFetchAsync(path, ct);
+                pendingTask = DedupEulerpoolFetchAsync(path);
                 _inflightEulerpool[path] = pendingTask;
             }
             else
@@ -394,17 +419,24 @@ public class AchestService
             }
         }
 
-        return await pendingTask.ConfigureAwait(false);
+        return await pendingTask.WaitAsync(ct).ConfigureAwait(false);
     }
 
     /// <summary>Performs the actual fetch and always cleans up the dedup map.</summary>
-    private async Task<System.Text.Json.JsonElement?> DedupEulerpoolFetchAsync(string path, CancellationToken ct)
+    private async Task<System.Text.Json.JsonElement?> DedupEulerpoolFetchAsync(string path)
     {
         System.Text.Json.JsonElement? result = null;
+        bool wasCanceled = false;
         try
         {
-            result = await _client.GetEulerpoolAsync(path, ct).ConfigureAwait(false);
+            using var fetchCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            result = await _client.GetEulerpoolAsync(path, fetchCts.Token).ConfigureAwait(false);
             return result;
+        }
+        catch (OperationCanceledException)
+        {
+            wasCanceled = true;
+            return null;
         }
         catch (Exception ex)
         {
@@ -413,20 +445,31 @@ public class AchestService
         }
         finally
         {
-            // Evict from the dedup map so future calls re-fetch.
             lock (_inflightEulerpool)
             {
                 _inflightEulerpool.Remove(path);
             }
 
-            // Populate the cache (including negative-caching failures for 60s to avoid hammering failing endpoints).
-            lock (_eulerpoolCache)
+            if (!wasCanceled)
             {
-                _eulerpoolCache[path] = new CachedEulerpoolResult
+                lock (_eulerpoolCache)
                 {
-                    Result = result,
-                    FetchedAt = DateTime.UtcNow,
-                };
+                    if (_eulerpoolCache.Count >= MaxEulerpoolCacheEntries)
+                    {
+                        var expiredKeys = _eulerpoolCache.Where(kv => kv.Value.IsExpired).Select(kv => kv.Key).ToList();
+                        foreach (var ek in expiredKeys) _eulerpoolCache.Remove(ek);
+                        if (_eulerpoolCache.Count >= MaxEulerpoolCacheEntries)
+                        {
+                            foreach (var ok in _eulerpoolCache.OrderBy(kv => kv.Value.FetchedAt).Take(200).Select(kv => kv.Key).ToList())
+                                _eulerpoolCache.Remove(ok);
+                        }
+                    }
+                    _eulerpoolCache[path] = new CachedEulerpoolResult
+                    {
+                        Result = result,
+                        FetchedAt = DateTime.UtcNow,
+                    };
+                }
             }
         }
     }

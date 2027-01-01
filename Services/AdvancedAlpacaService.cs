@@ -29,9 +29,18 @@ namespace QuantResearchAgent.Services
             _configuration = configuration;
             _baseAlpacaService = baseAlpacaService;
 
-            var baseUrl = configuration["Alpaca:BaseUrl"] ?? "https://paper-api.alpaca.markets/v2";
-            _httpClient.BaseAddress = new Uri(baseUrl);
-            _httpClient.DefaultRequestHeaders.Add("User-Agent", "QuantResearchAgent/1.0");
+            var baseUrl = (configuration["Alpaca:BaseUrl"] ?? "https://paper-api.alpaca.markets/v2").TrimEnd('/');
+            if (!baseUrl.EndsWith("/v2", StringComparison.OrdinalIgnoreCase))
+                baseUrl += "/v2";
+            _httpClient.BaseAddress = new Uri(baseUrl + "/");
+            if (_httpClient.DefaultRequestHeaders.UserAgent.Count == 0)
+                _httpClient.DefaultRequestHeaders.Add("User-Agent", "QuantResearchAgent/1.0");
+            var apiKey = configuration["Alpaca:ApiKey"];
+            var secretKey = configuration["Alpaca:SecretKey"];
+            if (!string.IsNullOrWhiteSpace(apiKey) && !_httpClient.DefaultRequestHeaders.Contains("APCA-API-KEY-ID"))
+                _httpClient.DefaultRequestHeaders.Add("APCA-API-KEY-ID", apiKey);
+            if (!string.IsNullOrWhiteSpace(secretKey) && !_httpClient.DefaultRequestHeaders.Contains("APCA-API-SECRET-KEY"))
+                _httpClient.DefaultRequestHeaders.Add("APCA-API-SECRET-KEY", secretKey);
         }
 
         // Advanced Order Types

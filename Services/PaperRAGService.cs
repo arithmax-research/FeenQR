@@ -44,9 +44,16 @@ public class PaperRAGService
     private const int QdrantBatchSize = 32;
     private const int QdrantMaxRetries = 3;
     
-    // Track loaded papers
-    private readonly Dictionary<string, LoadedPaper> _loadedPapers = new();
-    private readonly ConcurrentDictionary<string, List<PaperChunk>> _chunkCache = new();
+    // Track loaded papers (thread-safe & bounded)
+    private readonly ConcurrentDictionary<string, LoadedPaper> _loadedPapers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, List<PaperChunk>> _chunkCache = new(StringComparer.OrdinalIgnoreCase);
+    private const int MaxCachedPapers = 30;
+
+    private static string BuildPaperCollectionName(string paperUrl)
+    {
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes((paperUrl ?? "").Trim().ToLowerInvariant())))[..16].ToLowerInvariant();
+        return $"paper_{hash}";
+    }
 
     public PaperRAGService(
         ILogger<PaperRAGService> logger,
@@ -74,26 +81,34 @@ public class PaperRAGService
             Console.WriteLine("      [RAG] Starting full paper analysis...");
             _logger.LogInformation("Starting RAG analysis for paper: {Url}", paperUrl);
             
-            // Step 1: Download and extract full paper text
-            var fullText = await DownloadFullPaperAsync(paperUrl);
-            if (string.IsNullOrEmpty(fullText))
+            // Reuse deterministic collection per paper URL so repeated analyses don't re-embed or leak Qdrant collections
+            var collectionName = BuildPaperCollectionName(paperUrl);
+            List<PaperChunk> chunks;
+            if (!_chunkCache.TryGetValue(collectionName, out chunks!))
             {
-                return "Failed to download paper content";
+                var fullText = await DownloadFullPaperAsync(paperUrl);
+                if (string.IsNullOrEmpty(fullText))
+                {
+                    return "Failed to download paper content";
+                }
+
+                _logger.LogInformation("Downloaded paper: {Length} characters", fullText.Length);
+
+                chunks = ChunkPaper(fullText, CHUNK_SIZE, CHUNK_OVERLAP);
+                _logger.LogInformation("Chunked paper into {Count} segments", chunks.Count);
+
+                if (_chunkCache.Count >= MaxCachedPapers)
+                {
+                    var oldest = _chunkCache.Keys.FirstOrDefault();
+                    if (oldest != null) _chunkCache.TryRemove(oldest, out _);
+                }
+                CacheChunks(collectionName, chunks);
+                await StoreChunksInMemoryAsync(chunks, collectionName, paperUrl);
             }
-
-            Console.WriteLine($"      [RAG] Downloaded full paper: {fullText.Length:N0} characters");
-            _logger.LogInformation("Downloaded paper: {Length} characters", fullText.Length);
-
-            // Step 2: Chunk the paper into manageable pieces
-            var chunks = ChunkPaper(fullText, CHUNK_SIZE, CHUNK_OVERLAP);
-            Console.WriteLine($"      [RAG] Created {chunks.Count} chunks ({CHUNK_SIZE} tokens each, {CHUNK_OVERLAP} overlap)");
-            _logger.LogInformation("Chunked paper into {Count} segments", chunks.Count);
-
-            // Step 3: Store chunks in vector memory with embeddings
-            var collectionName = $"paper_{Guid.NewGuid():N}";
-            CacheChunks(collectionName, chunks);
-            await StoreChunksInMemoryAsync(chunks, collectionName, paperUrl);
-            Console.WriteLine($"      [RAG] Stored {chunks.Count} chunks with embeddings in memory");
+            else
+            {
+                _logger.LogInformation("Reusing cached RAG collection {Collection} for paper {Url}", collectionName, paperUrl);
+            }
 
             // Step 4: Perform semantic searches for relevant sections
             var relevantChunks = await RetrieveRelevantChunksAsync(

@@ -34,8 +34,8 @@ public class AlpacaService
         var secretKey = configuration["Alpaca:SecretKey"];
         var isPaperTrading = configuration.GetValue<bool>("Alpaca:IsPaperTrading", true);
 
-        _logger.LogInformation("Initializing Alpaca service with API Key: {ApiKey}, IsPaper: {IsPaper}", 
-            string.IsNullOrEmpty(apiKey) ? "NOT_SET" : $"{apiKey[..8]}...", isPaperTrading);
+        _logger.LogInformation("Initializing Alpaca service (API key {KeyState}), IsPaper: {IsPaper}",
+            string.IsNullOrEmpty(apiKey) ? "NOT_SET" : "configured", isPaperTrading);
 
         if (string.IsNullOrEmpty(apiKey) || string.IsNullOrEmpty(secretKey) || 
             apiKey == "YOUR_ALPACA_API_KEY" || secretKey == "YOUR_ALPACA_SECRET_KEY")

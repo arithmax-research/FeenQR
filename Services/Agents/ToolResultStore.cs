@@ -198,7 +198,7 @@ public sealed class ToolResultStore
         }
 
         var now = _time.GetUtcNow();
-        string refId = $"res_{Guid.NewGuid():N}"[..10];
+        string refId = $"res_{Guid.NewGuid():N}";
 
         lock (_sync)
         {

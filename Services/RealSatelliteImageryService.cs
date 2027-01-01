@@ -47,30 +47,16 @@ public class RealSatelliteImageryService
 
     private async Task<RealSatelliteAnalysisResult> ExecutePythonAnalysisAsync(string symbol, string companyName)
     {
-        var processInfo = new ProcessStartInfo
-        {
-            FileName = "python3",
-            Arguments = $"\"{_pythonScriptPath}\" --symbol {symbol} --company \"{companyName}\" --format json",
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-
+        if (!SafeProcessRunner.IsValidSymbol(symbol))
+            throw new ArgumentException("Invalid symbol", nameof(symbol));
         try
         {
-            using var process = new Process { StartInfo = processInfo };
-            process.Start();
+            var (exitCode, output, error) = await SafeProcessRunner.RunAsync("python3", new[] { _pythonScriptPath, "--symbol", symbol, "--company", companyName ?? string.Empty, "--format", "json" }, TimeSpan.FromSeconds(120));
 
-            var output = await process.StandardOutput.ReadToEndAsync();
-            var error = await process.StandardError.ReadToEndAsync();
-
-            await process.WaitForExitAsync();
-
-            if (process.ExitCode != 0)
+            if (exitCode != 0)
             {
                 _logger.LogError("Python script failed with exit code {ExitCode}. Error: {Error}", 
-                    process.ExitCode, error);
+                    exitCode, error);
                 
                 // Fallback to enhanced mock data if Python fails
                 return CreateEnhancedMockAnalysis(symbol, companyName);

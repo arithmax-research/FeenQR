@@ -144,7 +144,7 @@ namespace QuantResearchAgent.Services
 
             try
             {
-                var url = $"{BaseUrl}/series/search?search_text={Uri.EscapeDataString(searchText)}&api_key=&file_type=json&limit={limit}";
+                var url = $"{BaseUrl}/series/search?search_text={Uri.EscapeDataString(searchText)}&api_key={Uri.EscapeDataString(_apiKey ?? "")}&file_type=json&limit={limit}";
 
                 _logger.LogInformation("Searching FRED series for: {SearchText}", searchText);
 

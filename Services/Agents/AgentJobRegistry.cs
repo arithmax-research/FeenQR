@@ -158,6 +158,7 @@ public sealed class AgentJobRegistry
         finally
         {
             job.DoneTcs.TrySetResult();
+            try { job.Cts.Dispose(); } catch { }
         }
     }
 
@@ -168,15 +169,17 @@ public sealed class AgentJobRegistry
         CancellationToken ct = default)
     {
         JobEntry? job;
+        bool isRunning;
         lock (_sync)
         {
             SweepExpiredUnsafe(_time.GetUtcNow());
             if (!_jobs.TryGetValue(jobId, out job)) return null;
             if (!string.Equals(job.Owner, string.IsNullOrWhiteSpace(owner) ? "default" : owner, StringComparison.Ordinal))
                 return null;
+            isRunning = job.Status == AgentJobStatus.Running;
         }
 
-        if (job.Status == AgentJobStatus.Running && wait.HasValue && wait.Value > TimeSpan.Zero)
+        if (isRunning && wait.HasValue && wait.Value > TimeSpan.Zero)
         {
             var clampedWait = TimeSpan.FromMilliseconds(Math.Clamp(wait.Value.TotalMilliseconds, 0, MaxPollWaitSeconds * 1000.0));
             try

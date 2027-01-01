@@ -79,32 +79,21 @@ namespace QuantResearchAgent.Services
         {
             try
             {
-                var startInfo = new ProcessStartInfo
+                if (!SafeProcessRunner.IsValidSymbol(ticker))
                 {
-                    FileName = "python",
-                    Arguments = $"\"{_pythonScriptPath}\" {ticker} --source \"{source}\" --max-articles {maxArticles}",
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-
-                using var process = new Process { StartInfo = startInfo };
-                process.Start();
-
-                var output = await process.StandardOutput.ReadToEndAsync();
-                var error = await process.StandardError.ReadToEndAsync();
-
-                await process.WaitForExitAsync();
+                    _logger.LogWarning("Invalid ticker rejected");
+                    return new List<NewsArticle>();
+                }
+                var (exitCode, output, error) = await SafeProcessRunner.RunAsync("python", new[] { _pythonScriptPath, ticker, "--source", source, "--max-articles", maxArticles.ToString() }, TimeSpan.FromSeconds(90));
 
                 if (!string.IsNullOrWhiteSpace(error))
                 {
                     _logger.LogInformation($"Python scraper output: {error}");
                 }
 
-                if (process.ExitCode != 0)
+                if (exitCode != 0)
                 {
-                    _logger.LogError($"Python script failed with exit code {process.ExitCode}");
+                    _logger.LogError($"Python script failed with exit code {exitCode}");
                     return new List<NewsArticle>();
                 }
 
@@ -149,21 +138,11 @@ namespace QuantResearchAgent.Services
         {
             try
             {
-                var startInfo = new ProcessStartInfo
-                {
-                    FileName = "python",
-                    Arguments = "-c \"import requests, bs4; print('Python dependencies available')\"",
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-
-                using var process = new Process { StartInfo = startInfo };
-                process.Start();
-                await process.WaitForExitAsync();
-
-                return process.ExitCode == 0;
+                var (exitCode, _, _) = await SafeProcessRunner.RunAsync(
+                    "python3",
+                    new[] { "-c", "import requests, bs4; print('Python dependencies available')" },
+                    TimeSpan.FromSeconds(15));
+                return exitCode == 0;
             }
             catch
             {

@@ -551,10 +551,15 @@ Focus on economic implications and market outlook.";
         };
 
         // Use OAuth Bearer token for authentication
-        _httpClient.DefaultRequestHeaders.Authorization = 
+        // Per-request auth: never mutate the shared HttpClient's DefaultRequestHeaders.
+        using var geeRequest = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = JsonContent.Create(requestBody)
+        };
+        geeRequest.Headers.Authorization =
             new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken);
 
-        var response = await _httpClient.PostAsJsonAsync(url, requestBody);
+        using var response = await _httpClient.SendAsync(geeRequest);
         
         if (!response.IsSuccessStatusCode)
         {
@@ -612,10 +617,11 @@ Focus on economic implications and market outlook.";
                        $"AND platformname:Sentinel-2";
 
         var credentials = Convert.ToBase64String(Encoding.ASCII.GetBytes($"{username}:{password}"));
-        _httpClient.DefaultRequestHeaders.Authorization = 
+        using var searchRequest = new HttpRequestMessage(HttpMethod.Get, searchUrl);
+        searchRequest.Headers.Authorization =
             new System.Net.Http.Headers.AuthenticationHeaderValue("Basic", credentials);
 
-        var searchResponse = await _httpClient.GetAsync(searchUrl);
+        using var searchResponse = await _httpClient.SendAsync(searchRequest);
         
         if (!searchResponse.IsSuccessStatusCode)
         {
@@ -634,7 +640,10 @@ Focus on economic implications and market outlook.";
 
         // Download the image
         var downloadUrl = $"https://scihub.copernicus.eu/dhus/odata/v1/Products('{imageId}')/$value";
-        var imageResponse = await _httpClient.GetAsync(downloadUrl);
+        using var downloadRequest = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
+        downloadRequest.Headers.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Basic", credentials);
+        using var imageResponse = await _httpClient.SendAsync(downloadRequest);
         var imageData = await imageResponse.Content.ReadAsByteArrayAsync();
         
         // Run container detection on the image

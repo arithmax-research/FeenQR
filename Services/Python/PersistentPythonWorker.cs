@@ -227,6 +227,21 @@ public sealed class PersistentPythonWorker : IDisposable
 
             _proc = new Process { StartInfo = psi };
             _proc.Start();
+            // Drain stderr asynchronously so Python warnings/tracebacks cannot fill the 64KB OS pipe and deadlock the daemon.
+            var startedProc = _proc;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    while (!startedProc.HasExited)
+                    {
+                        var line = await startedProc.StandardError.ReadLineAsync();
+                        if (line == null) break;
+                        _logger?.LogDebug("PythonWorker stderr: {Line}", line);
+                    }
+                }
+                catch { }
+            });
 
             using var handshakeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             handshakeCts.CancelAfter(TimeSpan.FromSeconds(15));
@@ -314,8 +329,18 @@ public sealed class PersistentPythonWorker : IDisposable
 
         if (_tempScriptPath == null || !File.Exists(_tempScriptPath))
         {
-            _tempScriptPath = Path.Combine(Path.GetTempPath(), $"feenqr_worker_daemon_{Environment.ProcessId}.py");
+            var privateDir = Path.Combine(Path.GetTempPath(), $"feenqr_py_{Environment.ProcessId}");
+            Directory.CreateDirectory(privateDir);
+            if (!OperatingSystem.IsWindows())
+            {
+                try { File.SetUnixFileMode(privateDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute); } catch { }
+            }
+            _tempScriptPath = Path.Combine(privateDir, "feenqr_worker_daemon.py");
             File.WriteAllText(_tempScriptPath, EmbeddedDaemonScript, new UTF8Encoding(false));
+            if (!OperatingSystem.IsWindows())
+            {
+                try { File.SetUnixFileMode(_tempScriptPath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+            }
         }
 
         return _tempScriptPath;

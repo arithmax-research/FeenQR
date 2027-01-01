@@ -108,16 +108,14 @@ namespace QuantResearchAgent.Services
 
             try
             {
-                var uri = new Uri(url);
-                var host = uri.Host.ToLower();
-                
-                return host.Contains("cnbc.com") || 
-                       host.Contains("bloomberg.com") || 
-                       host.Contains("reuters.com") ||
-                       host.Contains("yahoo.com") ||
-                       host.Contains("marketwatch.com") ||
-                       host.Contains("wsj.com") ||
-                       host.Contains("ft.com");
+                if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
+                if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return false;
+                var host = uri.Host.ToLowerInvariant();
+                foreach (var d in new[] { "cnbc.com", "bloomberg.com", "reuters.com", "yahoo.com", "marketwatch.com", "wsj.com", "ft.com" })
+                {
+                    if (host == d || host.EndsWith("." + d)) return true;
+                }
+                return false;
             }
             catch
             {
@@ -136,32 +134,16 @@ namespace QuantResearchAgent.Services
                     return null;
                 }
 
-                var startInfo = new ProcessStartInfo
-                {
-                    FileName = "python3",
-                    Arguments = $"\"{_pythonScriptPath}\" \"{url}\"",
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-
-                using var process = new Process { StartInfo = startInfo };
-                process.Start();
-
-                var output = await process.StandardOutput.ReadToEndAsync();
-                var error = await process.StandardError.ReadToEndAsync();
-
-                await process.WaitForExitAsync();
+                var (exitCode, output, error) = await SafeProcessRunner.RunAsync("python3", new[] { _pythonScriptPath, url }, TimeSpan.FromSeconds(60));
 
                 if (!string.IsNullOrWhiteSpace(error))
                 {
                     _logger.LogInformation($"Python scraper output: {error}");
                 }
 
-                if (process.ExitCode != 0)
+                if (exitCode != 0)
                 {
-                    _logger.LogError($"Python script failed with exit code {process.ExitCode}");
+                    _logger.LogError($"Python script failed with exit code {exitCode}");
                     return null;
                 }
 

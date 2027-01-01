@@ -494,7 +494,8 @@ public sealed class AgenticMemoryStore
     private string GetBucketPath(string personaId)
     {
         string safe = Regex.Replace(personaId.ToLowerInvariant(), @"[^a-z0-9_-]", "_");
-        return Path.Combine(_storeDir, $"memory_{safe}.json");
+        string hash8 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(personaId)))[..8].ToLowerInvariant();
+        return Path.Combine(_storeDir, $"memory_{safe}_{hash8}.json");
     }
 
     private static List<T> RankByOverlap<T>(List<T> items, Func<T, string> textSelector, string query, int topK)

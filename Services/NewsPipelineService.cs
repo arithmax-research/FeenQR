@@ -29,7 +29,11 @@ namespace QuantResearchAgent.Services
         private readonly ILogger<NewsPipelineService> _logger;
         private readonly NewsPipelineConfig _config;
         private readonly AchestService _achest;
-        private readonly Dictionary<string, PipelineSearchResult> _cache = new();
+        // Static bounded cache so cached results persist across Transient AddHttpClient<INewsPipelineService> scopes.
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime FetchedAtUtc, PipelineSearchResult Result)> _cache =
+            new(StringComparer.OrdinalIgnoreCase);
+        private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(10);
+        private const int MaxCacheEntries = 200;
 
         public NewsPipelineService(
             HttpClient httpClient,
@@ -46,6 +50,11 @@ namespace QuantResearchAgent.Services
         public async Task<PipelineSearchResult> SearchNewsAsync(string ticker, string sourceFilter = "All", int limit = 25)
         {
             var requestedLimit = Math.Clamp(limit, 1, 100);
+            var cacheKey = $"{ticker?.Trim()}|{sourceFilter?.Trim()}|{requestedLimit}";
+            if (_cache.TryGetValue(cacheKey, out var cached) && DateTime.UtcNow - cached.FetchedAtUtc < CacheTtl)
+            {
+                return cached.Result;
+            }
             var providerTasks = new List<Task<List<PipelineArticle>>>();
 
             if (ShouldQueryNewsApi(sourceFilter))
@@ -75,7 +84,13 @@ namespace QuantResearchAgent.Services
                 TotalFound = articles.Count,
                 SearchedAt = DateTime.UtcNow
             };
-            _cache[ticker] = result;
+            if (_cache.Count >= MaxCacheEntries)
+            {
+                foreach (var oldKey in _cache.OrderBy(kv => kv.Value.FetchedAtUtc).Take(20).Select(kv => kv.Key).ToList())
+                    _cache.TryRemove(oldKey, out _);
+            }
+            _cache[cacheKey] = (DateTime.UtcNow, result);
+            _cache[ticker] = (DateTime.UtcNow, result);
             return result;
         }
 
@@ -89,11 +104,12 @@ namespace QuantResearchAgent.Services
             }
 
             var query = $"\"{ticker}\" stock";
-            var url = $"https://newsapi.org/v2/everything?q={Uri.EscapeDataString(query)}&language=en&sortBy=publishedAt&pageSize={limit}&apiKey={Uri.EscapeDataString(_config.NewsApiKey)}";
+            var url = $"https://newsapi.org/v2/everything?q={Uri.EscapeDataString(query)}&language=en&sortBy=publishedAt&pageSize={limit}";
 
             try
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                request.Headers.Add("X-Api-Key", _config.NewsApiKey);
                 request.Headers.UserAgent.ParseAdd("FeenQR/1.0 (+https://feen-qr.misango.me)");
                 using var response = await _httpClient.SendAsync(request);
                 var body = await response.Content.ReadAsStringAsync();
@@ -241,6 +257,11 @@ namespace QuantResearchAgent.Services
 
         public async Task<string> ScrapeArticleAsync(string url)
         {
+            if (!await SafeProcessRunner.IsSafePublicHttpUrlAsync(url))
+            {
+                throw new ArgumentException("URL must be a public http/https address", nameof(url));
+            }
+
             var json = await RunPythonPipelineAsync(new[]
             {
                 "--url", url,
@@ -258,12 +279,14 @@ namespace QuantResearchAgent.Services
 
         public Task<List<PipelineArticle>> GetStoredArticlesAsync(string ticker)
         {
-            return Task.FromResult(_cache.TryGetValue(ticker, out var result) ? result.Articles : new List<PipelineArticle>());
+            return Task.FromResult(_cache.TryGetValue(ticker, out var entry) ? entry.Result.Articles : new List<PipelineArticle>());
         }
 
         public Task ClearArticlesAsync(string ticker)
         {
-            _cache.Remove(ticker);
+            _cache.TryRemove(ticker, out _);
+            foreach (var k in _cache.Keys.Where(k => k.StartsWith(ticker + "|", StringComparison.OrdinalIgnoreCase)).ToList())
+                _cache.TryRemove(k, out _);
             return Task.CompletedTask;
         }
 
@@ -336,13 +359,22 @@ namespace QuantResearchAgent.Services
             }
 
             process.StandardInput.Close();
-            await process.WaitForExitAsync();
+            using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromMinutes(3));
+            try
+            {
+                await process.WaitForExitAsync(cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                throw new TimeoutException("Python pipeline timed out");
+            }
             var stdout = await stdoutTask;
             var stderr = await stderrTask;
 
             if (process.ExitCode != 0)
             {
-                throw new InvalidOperationException($"Python pipeline failed with exit code {process.ExitCode}: {stderr}");
+                throw new InvalidOperationException($"Python pipeline failed with exit code {process.ExitCode}: {SafeProcessRunner.ScrubSecrets(stderr)}");
             }
 
             return stdout;
