@@ -1,3 +1,4 @@
+@implements IAsyncDisposable
 @inject IJSRuntime JS
 
 @if (Data != null && Data.Dates.Any())
@@ -40,16 +41,28 @@ else
     [Parameter]
     public int Days { get; set; } = 365;
 
+    private TechnicalChartDto? _lastRenderedData;
+
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (Data != null)
+        if (Data != null && !ReferenceEquals(Data, _lastRenderedData))
         {
-            // Render both price and indicator charts directly from the Alpaca-derived DTO.
+            _lastRenderedData = Data;
             try
             {
                 await JS.InvokeVoidAsync("feenqr.renderTechCharts", Data);
             }
             catch { }
         }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("feenqr.destroyChart", "priceChart");
+            await JS.InvokeVoidAsync("feenqr.destroyChart", "rsiChart");
+        }
+        catch { }
     }
 }

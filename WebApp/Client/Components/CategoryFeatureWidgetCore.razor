@@ -36,6 +36,7 @@
     [Parameter, EditorRequired] public IReadOnlyList<string> Features { get; set; } = Array.Empty<string>();
 
     private string selectedFeature = string.Empty;
+    private string? _lastAutoLoadedFeature;
     private bool isLoading;
     private string error = string.Empty;
     private ResultDto? result;
@@ -47,8 +48,9 @@
             selectedFeature = Features[0];
         }
 
-        if (result is null && Features.Count > 0)
+        if (!isLoading && !string.IsNullOrWhiteSpace(selectedFeature) && _lastAutoLoadedFeature != selectedFeature)
         {
+            _lastAutoLoadedFeature = selectedFeature;
             await Run();
         }
     }

@@ -288,23 +288,42 @@
 
     private ElementReference outputElement;
     private bool isRendered = false;
+    private string? _lastContent;
+    private string _cachedHtml = "";
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!isRendered && !string.IsNullOrEmpty(Content))
         {
             isRendered = true;
-            // Render LaTeX equations using KaTeX
-            await JS.InvokeVoidAsync("renderKatex", outputElement);
+            try
+            {
+                await JS.InvokeVoidAsync("renderKatex", outputElement);
+            }
+            catch { }
         }
     }
 
     protected override void OnParametersSet()
     {
-        isRendered = false; // Reset when content changes
+        if (!string.Equals(Content, _lastContent, StringComparison.Ordinal))
+        {
+            _lastContent = Content;
+            _cachedHtml = ConvertMarkdownToHtmlCore(Content);
+            isRendered = false;
+        }
     }
 
     private string ConvertMarkdownToHtml(string markdown)
+    {
+        if (string.Equals(markdown, _lastContent, StringComparison.Ordinal))
+            return _cachedHtml;
+        _lastContent = markdown;
+        _cachedHtml = ConvertMarkdownToHtmlCore(markdown);
+        return _cachedHtml;
+    }
+
+    private string ConvertMarkdownToHtmlCore(string markdown)
     {
         if (string.IsNullOrWhiteSpace(markdown))
             return "";
@@ -339,8 +358,20 @@
         // Inline code (`code`)
         html = Regex.Replace(html, @"`(.+?)`", "<code>$1</code>");
 
-        // Links [text](url)
-        html = Regex.Replace(html, @"\[(.+?)\]\((.+?)\)", "<a href=\"$2\" target=\"_blank\">$1</a>");
+        // Links [text](url) — allow only safe schemes (http/https/mailto/relative), block javascript:/data:
+        html = Regex.Replace(html, @"\[(.+?)\]\((.+?)\)", m =>
+        {
+            var label = m.Groups[1].Value;
+            var href = m.Groups[2].Value.Trim();
+            if (href.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                href.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                href.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase) ||
+                href.StartsWith("/", StringComparison.Ordinal))
+            {
+                return $"<a href=\"{href}\" target=\"_blank\" rel=\"noopener noreferrer\">{label}</a>";
+            }
+            return label;
+        });
 
         // Unordered lists
         html = Regex.Replace(html, @"^[-*+] (.+)$", "<li>$1</li>", RegexOptions.Multiline);

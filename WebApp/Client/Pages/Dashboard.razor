@@ -525,28 +525,12 @@
         StateHasChanged();
         await Task.Delay(100);
         
-        // Initialize the selected heatmap
-        await JS.InvokeVoidAsync("eval", $@"
-            setTimeout(() => {{
-                if (window.create{type.Substring(0, 1).ToUpper() + type.Substring(1)}Heatmap) {{
-                    window.create{type.Substring(0, 1).ToUpper() + type.Substring(1)}Heatmap();
-                }}
-            }}, 200);
-        ");
+        await JS.InvokeVoidAsync("feenqr.initHeatmap", type);
     }
     
     private async Task AddComparisonSymbol()
     {
-        await JS.InvokeVoidAsync("eval", @"
-            const input = document.getElementById('comparisonSymbolInput');
-            if (input && input.value.trim()) {
-                const ticker = input.value.trim().toUpperCase();
-                if (window.addComparisonSymbol) {
-                    window.addComparisonSymbol(ticker);
-                    input.value = '';
-                }
-            }
-        ");
+        await JS.InvokeVoidAsync("feenqr.addComparisonSymbolFromInput", "comparisonSymbolInput");
     }
     
     private async Task HandleComparisonKeyPress(KeyboardEventArgs e)
@@ -561,12 +545,7 @@
     {
         var datasource = e.Value?.ToString();
         if (string.IsNullOrEmpty(datasource)) return;
-        
-        await JS.InvokeVoidAsync("eval", $@"
-            if (window.createStocksHeatmap) {{
-                window.createStocksHeatmap('{datasource}');
-            }}
-        ");
+        await JS.InvokeVoidAsync("feenqr.createStocksHeatmap", datasource);
     }
 
     private async Task OnMarketChanged(ChangeEventArgs e)
@@ -574,13 +553,7 @@
         screenerMarket = e.Value?.ToString() ?? "america";
         StateHasChanged();
         await Task.Delay(100);
-        
-        // Reinitialize screener with new market
-        await JS.InvokeVoidAsync("eval", $@"
-            if (window.createScreenerWidget) {{
-                window.createScreenerWidget('{screenerMarket}');
-            }}
-        ");
+        await JS.InvokeVoidAsync("feenqr.createScreener", screenerMarket, 0);
     }
 
     private async Task UpdateAllWidgets()
@@ -592,31 +565,9 @@
     private async Task UpdateFinancialsSymbol()
     {
         if (string.IsNullOrWhiteSpace(customSymbolInput)) return;
-        
-        // Format the symbol to TradingView format
         var ticker = customSymbolInput.Trim().ToUpper();
         currentSymbol = ticker.Contains(':') ? ticker : $"NASDAQ:{ticker}";
-        
-        // Update all three widgets
-        await JS.InvokeVoidAsync("eval", $@"
-            const symbol = '{currentSymbol}';
-            
-            // Update the advanced chart
-            if (window.createDashboardAdvancedChart) {{
-                window.createDashboardAdvancedChart('financialsAdvancedChart', symbol);
-            }}
-            
-            // Update symbol profile widget
-            if (window.refreshTradingViewWidget) {{
-                window.refreshTradingViewWidget('symbolProfileWidget', symbol);
-            }}
-            
-            // Update financials overview widget  
-            if (window.refreshTradingViewWidget) {{
-                window.refreshTradingViewWidget('financialsOverviewWidget', symbol);
-            }}
-        ");
-        
+        await JS.InvokeVoidAsync("feenqr.updateFinancialsSymbol", currentSymbol);
         StateHasChanged();
     }
 
@@ -648,23 +599,8 @@
     private async Task SendChatMessage()
     {
         if (string.IsNullOrWhiteSpace(chatInput)) return;
-        
-        await JS.InvokeVoidAsync("eval", $@"
-            const chatMessages = document.getElementById('chatMessages');
-            if (chatMessages) {{
-                const userMsg = document.createElement('div');
-                userMsg.className = 'chat-message';
-                userMsg.innerHTML = '<strong>You:</strong> {chatInput}';
-                chatMessages.appendChild(userMsg);
-                
-                const aiMsg = document.createElement('div');
-                aiMsg.className = 'chat-message';
-                aiMsg.innerHTML = '<strong>AI:</strong> Processing your question about {currentSymbol}...';
-                chatMessages.appendChild(aiMsg);
-                chatMessages.scrollTop = chatMessages.scrollHeight;
-            }}
-        ");
-        
+        await JS.InvokeVoidAsync("feenqr.appendChatMessage", "chatMessages", "You", chatInput);
+        await JS.InvokeVoidAsync("feenqr.appendChatMessage", "chatMessages", "AI", $"Processing your question about {currentSymbol}...");
         chatInput = "";
         StateHasChanged();
     }
@@ -687,120 +623,31 @@
     }
 
 
-    private async void SwitchTab(string tab)
+    private async Task SwitchTab(string tab)
     {
         activeTab = tab;
         StateHasChanged();
-        await Task.Delay(100); // Wait for DOM update
+        await Task.Delay(100);
         
         var tvSymbol = GetTradingViewSymbol(currentSymbol);
-        
-        // Initialize screener widget if on screeners tab
         if (tab == "screeners")
-        {
-            await JS.InvokeVoidAsync("eval", $@"
-                setTimeout(() => {{
-                    if (window.createScreenerWidget) {{
-                        window.createScreenerWidget('{screenerMarket}');
-                    }}
-                }}, 200);
-            ");
-        }
-        
-        // Initialize comparison chart if on comparison tab
-        if (tab == "comparison")
-        {
-            var baseSymbol = string.IsNullOrWhiteSpace(currentSymbol) ? "" : GetTradingViewSymbol(currentSymbol);
-            await JS.InvokeVoidAsync("eval", $@"
-                setTimeout(() => {{
-                    if (window.createComparisonChart) {{
-                        window.createComparisonChart('{baseSymbol}');
-                    }}
-                }}, 200);
-            ");
-        }
-        
-        // Initialize ownership tab widgets
-        if (tab == "ownership")
-        {
-            await JS.InvokeVoidAsync("eval", $@"
-                setTimeout(() => {{
-                    if (window.createTopStoriesWidget) {{
-                        window.createTopStoriesWidget('topStoriesWidget');
-                    }}
-                    if (window.createStockScreenerWidget) {{
-                        window.createStockScreenerWidget('stockScreenerWidget');
-                    }}
-                }}, 200);
-            ");
-        }
-        
-        // Initialize calendar tab widgets
-        if (tab == "calendar")
-        {
-            await JS.InvokeVoidAsync("eval", $@"
-                setTimeout(() => {{
-                    if (window.createEconomicCalendarWidget) {{
-                        window.createEconomicCalendarWidget('economicCalendarWidget');
-                    }}
-                    if (window.createTimelineWidget) {{
-                        window.createTimelineWidget('timelineWidget', '{tvSymbol}');
-                    }}
-                }}, 200);
-            ");
-        }
+            await JS.InvokeVoidAsync("feenqr.createScreener", screenerMarket, 200);
+        else if (tab == "comparison")
+            await JS.InvokeVoidAsync("feenqr.createComparison", string.IsNullOrWhiteSpace(currentSymbol) ? "" : tvSymbol);
+        else if (tab == "ownership")
+            await JS.InvokeVoidAsync("feenqr.initOwnershipWidgets");
+        else if (tab == "calendar")
+            await JS.InvokeVoidAsync("feenqr.initCalendarWidgets", tvSymbol);
         
         await InitializeGridStack();
-        await InitializeCharts();
+        if (tab != "ownership" && tab != "calendar")
+            await InitializeCharts();
     }
 
     private async Task SetupSymbolSync()
     {
-        try
-        {
-            await JS.InvokeVoidAsync("eval", @"
-                window.currentSymbol = '';
-                window.changeSymbol = async function(symbol) {
-                    window.currentSymbol = symbol;
-                    
-                    // Show loading on all visible widgets
-                    const widgetIds = [
-                        'companyProfileWidget', 'keyMetricsWidget', 'overviewPriceChart',
-                        'businessDescWidget', 'performanceChart', 'marketDataChart', 'technicalChart'
-                    ];
-                    
-                    widgetIds.forEach(id => {
-                        const container = document.getElementById(id);
-                        if (container && container.offsetParent !== null) {
-                            container.innerHTML = '<div class=\""widget-loading\""><div class=\""loading-spinner\""></div></div>';
-                            setTimeout(() => {
-                                if (window.refreshTradingViewWidget) {
-                                    window.refreshTradingViewWidget(id, symbol);
-                                }
-                            }, 50);
-                        }
-                    });
-                    // Update sentiment display
-                    const sentimentSymbol = symbol.split(':')[1];
-                    document.querySelectorAll('.widget-symbol').forEach(el => {
-                        el.textContent = sentimentSymbol;
-                    });
-                    // Update chat context
-                    const chatMessages = document.getElementById('chatMessages');
-                    if (chatMessages) {
-                        const msgDiv = document.createElement('div');
-                        msgDiv.className = 'chat-message';
-                        msgDiv.innerHTML = '<strong>System:</strong> Now viewing ' + sentimentSymbol;
-                        chatMessages.appendChild(msgDiv);
-                        chatMessages.scrollTop = chatMessages.scrollHeight;
-                    }
-                };
-            ");
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"Symbol sync setup error: {ex.Message}");
-        }
+        try { await JS.InvokeVoidAsync("feenqr.setupSymbolSync"); }
+        catch (Exception ex) { Console.WriteLine($"Symbol sync setup error: {ex.Message}"); }
     }
 
     private string GetTradingViewSymbol(string ticker)
@@ -823,160 +670,16 @@
 
     private async Task InitializeGridStack()
     {
-        try
-        {
-            await JS.InvokeVoidAsync("eval", @"
-                if (typeof GridStack !== 'undefined') {
-                    // Destroy existing grid if any
-                    const existingGrid = document.querySelector('.grid-stack');
-                    if (existingGrid && existingGrid.gridstack) {
-                        existingGrid.gridstack.destroy(false);
-                    }
-                    
-                    const grid = GridStack.init({
-                        column: 12,
-                        cellHeight: 80,
-                        margin: 12,
-                        float: true,
-                        animate: true,
-                        resizable: {
-                            handles: 'e, se, s, sw, w'
-                        },
-                        draggable: {
-                            handle: '.widget-header',
-                            scroll: true,
-                            appendTo: 'body'
-                        },
-                        minRow: 10,
-                        acceptWidgets: true,
-                        disableOneColumnMode: true
-                    });
-                    
-                    // Listen for resize events to refresh TradingView charts
-                    grid.on('resizestop', function(event, element) {
-                        const chartContainers = element.querySelectorAll('.tradingview-chart, .tradingview-widget');
-                        const currentSym = window.currentSymbol || '';
-                        chartContainers.forEach(container => {
-                            if (container.id && window.refreshTradingViewWidget) {
-                                // Trigger chart refresh after resize
-                                setTimeout(() => {
-                                    window.refreshTradingViewWidget(container.id, currentSym);
-                                }, 150);
-                            }
-                        });
-                    });
-                    
-                    console.log('GridStack initialized with draggable widgets and resize handlers');
-                }
-            ");
-        }
-        catch (Exception ex)
-        {
-            Console.WriteLine($"GridStack initialization error: {ex.Message}");
-        }
+        try { await JS.InvokeVoidAsync("feenqr.initGridStack"); }
+        catch (Exception ex) { Console.WriteLine($"GridStack initialization error: {ex.Message}"); }
     }
 
     private async Task InitializeCharts()
     {
         try
         {
-            // Convert ticker to TradingView format for charts
             var tvSymbol = GetTradingViewSymbol(currentSymbol);
-            
-            // Initialize all TradingView widgets with loading indicators
-            await JS.InvokeVoidAsync("eval", $@"
-                window.currentSymbol = '{tvSymbol}';
-                
-                // Function to wait for TradingView to be ready
-                function waitForTradingView(callback) {{
-                    if (typeof TradingView !== 'undefined') {{
-                        callback();
-                    }} else {{
-                        setTimeout(() => waitForTradingView(callback), 100);
-                    }}
-                }}
-                
-                // Function to show loading spinner
-                function showLoading(containerId) {{
-                    const container = document.getElementById(containerId);
-                    if (container) {{
-                        container.innerHTML = '<div class=""widget-loading""><div class=""loading-spinner""></div></div>';
-                    }}
-                }}
-                
-                // Function to initialize all visible widgets
-                function initializeVisibleWidgets() {{
-                    const widgetIds = [
-                        // Overview tab widgets - removed heatmap from here as it's handled separately
-                        'companyProfileWidget', 
-                        'keyMetricsWidget',
-                        'businessDescWidget',
-                        'performanceChart',
-                        'marketDataChart',
-                        
-                        // Financials tab widgets
-                        'financialsAdvancedChart',
-                        'symbolProfileWidget',
-                        'financialsOverviewWidget',
-                        
-                        // Technical Analysis tab widgets
-                        'technicalAdvancedChart'
-                    ];
-                    
-                    // Initialize stocks heatmap if on overview tab
-                    if (document.getElementById('stocksHeatmapWidget')) {{
-                        if (typeof createStocksHeatmap === 'function') {{
-                            createStocksHeatmap('SPX500');
-                        }}
-                    }}
-                    
-                    // Initialize ownership tab widgets
-                    if (document.getElementById('topStoriesWidget')) {{
-                        if (typeof window.createTopStoriesWidget === 'function') {{
-                            window.createTopStoriesWidget('topStoriesWidget');
-                        }}
-                    }}
-                    
-                    if (document.getElementById('stockScreenerWidget')) {{
-                        if (typeof window.createStockScreenerWidget === 'function') {{
-                            window.createStockScreenerWidget('stockScreenerWidget');
-                        }}
-                    }}
-                    
-                    // Initialize calendar tab widgets
-                    if (document.getElementById('economicCalendarWidget')) {{
-                        if (typeof window.createEconomicCalendarWidget === 'function') {{
-                            window.createEconomicCalendarWidget('economicCalendarWidget');
-                        }}
-                    }}
-                    
-                    if (document.getElementById('timelineWidget')) {{
-                        if (typeof window.createTimelineWidget === 'function') {{
-                            window.createTimelineWidget('timelineWidget', '{tvSymbol}');
-                        }}
-                    }}
-                    
-                    widgetIds.forEach((id, index) => {{
-                        const container = document.getElementById(id);
-                        if (container && container.offsetParent !== null) {{
-                            showLoading(id);
-                            // Stagger initialization to avoid overwhelming the browser
-                            setTimeout(() => {{
-                                if (window.refreshTradingViewWidget) {{
-                                    window.refreshTradingViewWidget(id, '{tvSymbol}');
-                                }}
-                            }}, 50 * index);
-                        }}
-                    }});
-                }}
-                
-                // Wait for TradingView and DOM, then initialize
-                waitForTradingView(() => {{
-                    setTimeout(initializeVisibleWidgets, 200);
-                }});
-            ");
-            
-            Console.WriteLine("Dashboard charts initialized");
+            await JS.InvokeVoidAsync("feenqr.initDashboardCharts", tvSymbol);
         }
         catch (Exception ex)
         {

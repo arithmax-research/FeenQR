@@ -144,7 +144,7 @@
 
         try
         {
-            await JS.InvokeVoidAsync("eval", $"window.currentTheme = '{(isDarkTheme ? "dark" : "light")}';");
+            await JS.InvokeVoidAsync("feenqr.setTheme", isDarkTheme ? "dark" : "light");
         }
         catch { }
     }

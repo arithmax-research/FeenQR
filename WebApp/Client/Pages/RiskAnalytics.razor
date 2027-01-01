@@ -483,7 +483,8 @@
     {
         await ExecuteApiCall(async () =>
         {
-            var response = await Http.PostAsJsonAsync("/api/risk/metrics", new { weights = ParseWeights(weightsJson) });
+            var response = await Http.GetAsync("/api/RiskAnalytics/risk-metrics");
+            response.EnsureSuccessStatusCode();
             return await response.Content.ReadAsStringAsync();
         });
     }
@@ -492,12 +493,13 @@
     {
         await ExecuteApiCall(async () =>
         {
-            var response = await Http.PostAsJsonAsync("/api/risk/var", new
+            var response = await Http.PostAsJsonAsync("/api/RiskAnalytics/calculate-var", new
             {
                 weights = ParseWeights(weightsJson),
                 confidenceLevel = confidenceLevel,
                 timeHorizon = timeHorizon
             });
+            response.EnsureSuccessStatusCode();
             return await response.Content.ReadAsStringAsync();
         });
     }
@@ -512,7 +514,8 @@
                 // If scenarios provided, include them (not implemented in this basic version)
                 payload = new { weights = ParseWeights(weightsJson) };
             }
-            var response = await Http.PostAsJsonAsync("/api/risk/stress-test", payload);
+            var response = await Http.PostAsJsonAsync("/api/RiskAnalytics/stress-test", payload);
+            response.EnsureSuccessStatusCode();
             return await response.Content.ReadAsStringAsync();
         });
     }
@@ -521,7 +524,8 @@
     {
         await ExecuteApiCall(async () =>
         {
-            var response = await Http.PostAsJsonAsync("/api/risk/attribution", new { weights = ParseWeights(weightsJson) });
+            var response = await Http.PostAsJsonAsync("/api/RiskAnalytics/risk-attribution", new { weights = ParseWeights(weightsJson) });
+            response.EnsureSuccessStatusCode();
             return await response.Content.ReadAsStringAsync();
         });
     }
@@ -530,7 +534,8 @@
     {
         await ExecuteApiCall(async () =>
         {
-            var response = await Http.PostAsJsonAsync("/api/risk/report", new { weights = ParseWeights(weightsJson) });
+            var response = await Http.PostAsJsonAsync("/api/RiskAnalytics/risk-report", new { weights = ParseWeights(weightsJson) });
+            response.EnsureSuccessStatusCode();
             return await response.Content.ReadAsStringAsync();
         });
     }
@@ -539,11 +544,12 @@
     {
         await ExecuteApiCall(async () =>
         {
-            var response = await Http.PostAsJsonAsync("/api/risk/compare", new
+            var response = await Http.PostAsJsonAsync("/api/RiskAnalytics/compare-risk-measures", new
             {
                 portfolio1 = ParseWeights(portfolio1Json),
                 portfolio2 = ParseWeights(portfolio2Json)
             });
+            response.EnsureSuccessStatusCode();
             return await response.Content.ReadAsStringAsync();
         });
     }
@@ -552,7 +558,8 @@
     {
         await ExecuteApiCall(async () =>
         {
-            var response = await Http.PostAsJsonAsync("/api/risk/advanced", new { weights = ParseWeights(weightsJson) });
+            var response = await Http.PostAsJsonAsync("/api/RiskAnalytics/advanced-risk", new { weights = ParseWeights(weightsJson) });
+            response.EnsureSuccessStatusCode();
             return await response.Content.ReadAsStringAsync();
         });
     }
@@ -561,7 +568,8 @@
     {
         await ExecuteApiCall(async () =>
         {
-            var response = await Http.PostAsJsonAsync("/api/risk/counterparty", new { weights = ParseWeights(weightsJson) });
+            var response = await Http.PostAsJsonAsync("/api/RiskAnalytics/counterparty-risk", new { weights = ParseWeights(weightsJson) });
+            response.EnsureSuccessStatusCode();
             return await response.Content.ReadAsStringAsync();
         });
     }
@@ -570,11 +578,12 @@
     {
         await ExecuteApiCall(async () =>
         {
-            var response = await Http.PostAsJsonAsync("/api/risk/tail-risk", new
+            var response = await Http.PostAsJsonAsync("/api/RiskAnalytics/tail-risk", new
             {
                 weights = ParseWeights(weightsJson),
                 threshold = tailThreshold
             });
+            response.EnsureSuccessStatusCode();
             return await response.Content.ReadAsStringAsync();
         });
     }

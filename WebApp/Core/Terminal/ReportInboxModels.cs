@@ -183,8 +183,16 @@ public sealed class ReportInboxState
         return sb.ToString();
     }
 
+    private const int MaxUndoDepth = 50;
+
     private void PushUndo()
     {
+        if (_undoStack.Count >= MaxUndoDepth)
+        {
+            var keep = _undoStack.Take(MaxUndoDepth - 1).Reverse().ToList();
+            _undoStack.Clear();
+            foreach (var item in keep) _undoStack.Push(item);
+        }
         _undoStack.Push(CloneBlocks(Blocks));
         _redoStack.Clear();
     }

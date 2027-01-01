@@ -55,6 +55,10 @@ public class FeenChatService
             return;
 
         LastFailedPrompt = null;
+        if (Messages.Count >= 200)
+        {
+            Messages.RemoveRange(0, Messages.Count - 199);
+        }
         Messages.Add(new FeenChatMessage
         {
             Text = prompt.Trim(),

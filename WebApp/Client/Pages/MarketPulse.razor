@@ -320,7 +320,7 @@
 
         try
         {
-            var url = $"/api/news/search?ticker={Uri.EscapeDataString(symbol.Trim())}&sourceFilter={Uri.EscapeDataString(sourceFilter)}&limit={limit}";
+            var url = $"/api/news-pipeline/search?ticker={Uri.EscapeDataString(symbol.Trim())}&sourceFilter={Uri.EscapeDataString(sourceFilter)}&limit={limit}";
             var response = await Http.GetAsync(url);
             if (!response.IsSuccessStatusCode)
             {
@@ -371,7 +371,7 @@
     {
         try
         {
-            await Http.DeleteAsync($"/api/news/cached/{Uri.EscapeDataString(symbol.Trim())}");
+            await Http.DeleteAsync($"/api/news-pipeline/cached/{Uri.EscapeDataString(symbol.Trim())}");
             articles.Clear();
             selectedArticle = null;
         }

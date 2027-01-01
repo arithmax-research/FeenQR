@@ -2444,7 +2444,7 @@
     {
         await JS.InvokeVoidAsync("console.log", "Opening Chat Assistant...");
         // Focus on chat input
-        await JS.InvokeVoidAsync("eval", "document.querySelector('.chat-input')?.focus()");
+        await JS.InvokeVoidAsync("feenqr.focusElement", ".chat-input");
     }
 
     private async Task StartQuickResearch()
@@ -3399,7 +3399,7 @@
             pipelineArticles.Clear();
             StateHasChanged();
 
-            var response = await Http.GetAsync($"api/news/search?ticker={Uri.EscapeDataString(newsSymbol)}&limit={newsLimit}");
+            var response = await Http.GetAsync($"api/news-pipeline/search?ticker={Uri.EscapeDataString(newsSymbol)}&limit={newsLimit}");
             
             if (response.IsSuccessStatusCode)
             {
@@ -3440,7 +3440,7 @@
     {
         try
         {
-            await Http.DeleteAsync($"api/news/cached/{Uri.EscapeDataString(newsSymbol)}");
+            await Http.DeleteAsync($"api/news-pipeline/cached/{Uri.EscapeDataString(newsSymbol)}");
             pipelineArticles.Clear();
             newsError = null;
             StateHasChanged();
@@ -3450,7 +3450,4 @@
             newsError = $"Error clearing cache: {ex.Message}";
         }
     }
-
-}
-
 }

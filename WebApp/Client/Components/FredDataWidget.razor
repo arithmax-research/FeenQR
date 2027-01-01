@@ -93,7 +93,7 @@
                 <div class="ai-analysis-section">
                     <h4><i class="fas fa-brain"></i> AI Analysis</h4>
                     <div class="analysis-content">
-                        @((MarkupString)aiAnalysis.Replace("\n", "<br/>"))
+                        @((MarkupString)System.Net.WebUtility.HtmlEncode(aiAnalysis).Replace("\n", "<br/>"))
                     </div>
                 </div>
             }
@@ -347,19 +347,18 @@
         chartDataPoints = null;
         try
         {
-            var response = await Http.GetStringAsync($"/api/EconomicData/fred/series/{seriesId}");
+            var response = await Http.GetStringAsync($"/api/EconomicData/fred/series/{Uri.EscapeDataString(seriesId)}");
             fredData = JsonSerializer.Deserialize<JsonElement>(response);
             
             // Parse chart data
             ParseChartData();
             
+            // Clear isLoading BEFORE rendering so the <canvas> is mounted in the DOM
+            isLoading = false;
             StateHasChanged();
+            await Task.Yield();
             
-            // Render chart
             await RenderChart();
-            
-            // Get AI analysis
-            await AnalyzeDataWithAI();
         }
         catch (Exception ex)
         {

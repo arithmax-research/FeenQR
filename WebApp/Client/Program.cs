@@ -12,7 +12,7 @@ builder.RootComponents.Add<HeadOutlet>("head::after");
 builder.Services.AddScoped(sp => new HttpClient
 {
     BaseAddress = new Uri(builder.HostEnvironment.BaseAddress),
-    Timeout = TimeSpan.FromMinutes(10)
+    Timeout = TimeSpan.FromSeconds(90)
 });
 builder.Services.AddMudServices();
 builder.Services.AddScoped<Client.Services.FeenChatService>();

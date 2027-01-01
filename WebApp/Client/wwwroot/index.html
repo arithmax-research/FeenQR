@@ -125,17 +125,19 @@
     </script>
     
     <script>
-        // Preload TradingView - mark when ready
+        // Preload TradingView - mark when ready (bounded to 50 retries = 5s so blocked CDNs never poll forever)
         window.tradingViewReady = false;
-        (function checkTradingView() {
-            if (typeof TradingView !== 'undefined') {
-                window.tradingViewReady = true;
-                console.log('TradingView loaded and ready');
-                // Dispatch event when TradingView is ready
-                window.dispatchEvent(new Event('tradingViewReady'));
-            } else {
-                setTimeout(checkTradingView, 100);
+        (function () {
+            var tvChecks = 0;
+            function checkTradingView() {
+                if (typeof TradingView !== 'undefined') {
+                    window.tradingViewReady = true;
+                    window.dispatchEvent(new Event('tradingViewReady'));
+                } else if (++tvChecks < 50) {
+                    setTimeout(checkTradingView, 100);
+                }
             }
+            checkTradingView();
         })();
         
         // TradingView Ticker Tape Widget (scrolling stock ticker)
@@ -1415,11 +1417,25 @@
             }
         };
 
-        // AskFeen scroll helper
+        // AskFeen scroll helper (accepts either a DOM element or an element ID string)
         window.scrollToBottom = function(element) {
-            if (element) {
-                element.scrollTop = element.scrollHeight;
+            var el = typeof element === 'string' ? document.getElementById(element) : element;
+            if (el) {
+                el.scrollTop = el.scrollHeight;
             }
+        };
+
+        // Safe client-side file download helper
+        window.downloadFile = function(filename, contentType, content) {
+            var blob = new Blob([content || ''], { type: contentType || 'text/plain;charset=utf-8' });
+            var url = URL.createObjectURL(blob);
+            var a = document.createElement('a');
+            a.href = url;
+            a.download = filename || 'export.txt';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
         };
 
         // Simple line chart renderer for economic data

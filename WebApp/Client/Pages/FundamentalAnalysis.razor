@@ -648,7 +648,7 @@
                     {
                         <div class="description-text" style="margin-top: 1.5rem;">
                             <h4 style="color: #9ca3af; margin-bottom: 1rem; font-size: 1.1rem;">AI Valuation Analysis</h4>
-                            <div style="white-space: pre-wrap; line-height: 1.8;">@((MarkupString)System.Text.RegularExpressions.Regex.Replace(valuationResult.AIAnalysis, @"\*\*(.+?)\*\*", "<strong>$1</strong>"))</div>
+                            <div style="white-space: pre-wrap; line-height: 1.8;">@((MarkupString)System.Text.RegularExpressions.Regex.Replace(System.Net.WebUtility.HtmlEncode(valuationResult.AIAnalysis), @"\*\*(.+?)\*\*", "<strong>$1</strong>"))</div>
                         </div>
                     }
                     else if (!string.IsNullOrWhiteSpace(valuationResult.Reasoning))

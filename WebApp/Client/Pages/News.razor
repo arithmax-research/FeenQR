@@ -146,16 +146,22 @@
         try
         {
             isLoading = true;
-            var response = await Http.GetFromJsonAsync<NewsArticle[]>("api/news?limit=50");
+            var json = await Http.GetStringAsync("api/news?limit=50");
+            var opts = new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            NewsArticle[]? response = null;
+            if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array)
+            {
+                response = System.Text.Json.JsonSerializer.Deserialize<NewsArticle[]>(json, opts);
+            }
+            else if (doc.RootElement.TryGetProperty("items", out var itemsEl) && itemsEl.ValueKind == System.Text.Json.JsonValueKind.Array)
+            {
+                response = System.Text.Json.JsonSerializer.Deserialize<NewsArticle[]>(itemsEl.GetRawText(), opts);
+            }
             
             if (response != null && response.Length > 0)
             {
                 newsArticles = response.ToList();
-                Console.WriteLine($"✓ Loaded {newsArticles.Count} news articles from API");
-            }
-            else
-            {
-                Console.WriteLine("No news articles returned from API");
             }
         }
         catch (Exception ex)

@@ -39,7 +39,7 @@
         
         try
         {
-            var response = await Http.GetAsync($"api/market-data/{symbol}");
+            var response = await Http.GetAsync($"api/marketdata/quote/{Uri.EscapeDataString(symbol)}");
             if (response.IsSuccessStatusCode)
             {
                 marketData = await response.Content.ReadAsStringAsync();

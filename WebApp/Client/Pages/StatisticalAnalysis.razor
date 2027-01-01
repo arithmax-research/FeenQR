@@ -674,7 +674,7 @@
         finally
         {
             isAiThinking = false;
-            await JS.InvokeVoidAsync("eval", "document.getElementById('chatMessages').scrollTop = document.getElementById('chatMessages').scrollHeight");
+            await JS.InvokeVoidAsync("feenqr.scrollToBottom", "chatMessages");
         }
     }
 
@@ -714,7 +714,7 @@
         finally
         {
             isAiThinking = false;
-            await JS.InvokeVoidAsync("eval", "document.getElementById('chatMessages').scrollTop = document.getElementById('chatMessages').scrollHeight");
+            await JS.InvokeVoidAsync("feenqr.scrollToBottom", "chatMessages");
         }
     }
 

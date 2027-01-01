@@ -180,9 +180,7 @@
     {
         try
         {
-            await JS.InvokeVoidAsync("eval", 
-                @"document.querySelector('.ai-chat-messages').scrollTop = 
-                  document.querySelector('.ai-chat-messages').scrollHeight");
+            await JS.InvokeVoidAsync("feenqr.scrollToBottom", ".ai-chat-messages");
         }
         catch
         {

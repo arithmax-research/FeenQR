@@ -37,8 +37,8 @@
     private string FormatContent(string text)
     {
         if (string.IsNullOrWhiteSpace(text)) return string.Empty;
-        // Convert double newlines into paragraphs and single newlines into <br/>
-        var paragraphs = text.Split(new string[] { "\r\n\r\n", "\n\n" }, StringSplitOptions.RemoveEmptyEntries)
+        var encoded = System.Net.WebUtility.HtmlEncode(text);
+        var paragraphs = encoded.Split(new string[] { "\r\n\r\n", "\n\n" }, StringSplitOptions.RemoveEmptyEntries)
             .Select(p => p.Trim().Replace("\r\n", "\n").Replace("\n", "<br/>"));
         return "<p>" + string.Join("</p><p>", paragraphs) + "</p>";
     }
