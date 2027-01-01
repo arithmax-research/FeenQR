@@ -78,7 +78,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     requests \
     yfinance \
     beautifulsoup4 \
-    newspaper3k \
+    newspaper3k lxml_html_clean \
     lxml \
     youtube-transcript-api && \
     ln -sf /usr/bin/python3 /usr/bin/python && \
@@ -87,7 +87,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # --------------------------------------------------------------
 
 COPY --from=build /app/publish .
-COPY appsettings.json ./appsettings.json
+# Secrets are NOT baked into the image: mount ./appsettings.json at runtime (see docker-compose.yml) or use env vars.
+RUN echo "{}" > ./appsettings.json
 COPY Scripts/ ./Scripts/
 COPY WebApp/Server/gloom-dist/ ./gloom-dist/
 

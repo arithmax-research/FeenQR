@@ -342,21 +342,21 @@ runcmd:
   - systemctl enable docker
   - systemctl start docker
   - usermod -aG docker ${adminUsername}
-  - mkdir -p /mnt/feenqr-data
-  - echo "//${storageAccountName}.file.core.windows.net/${fileShareName} /mnt/feenqr-data cifs vers=3.0,username=${storageAccountName},password=${storageAccount.listKeys().keys[0].value},dir_mode=0777,file_mode=0777,serverino,mfsymlinks,actimeo=30 0 0" >> /etc/fstab
+  - mkdir -p /mnt/feenqr-data /etc/smbcredentials
+  - printf 'username=%s\npassword=%s\n' "${storageAccountName}" "${storageAccount.listKeys().keys[0].value}" > /etc/smbcredentials/${storageAccountName}.cred
+  - chmod 600 /etc/smbcredentials/${storageAccountName}.cred
+  - echo "//${storageAccountName}.file.core.windows.net/${fileShareName} /mnt/feenqr-data cifs vers=3.0,credentials=/etc/smbcredentials/${storageAccountName}.cred,dir_mode=0700,file_mode=0600,serverino,mfsymlinks,actimeo=30 0 0" >> /etc/fstab
   - mount -a
-  - mkdir -p /mnt/feenqr-data/{logs,uploads,qdrant_storage,cache}
+  - mkdir -p /mnt/feenqr-data/{logs,uploads,qdrant_storage,cache,caddy/data,caddy/config}
   - chown -R ${adminUsername}:${adminUsername} /mnt/feenqr-data
 '''
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Outputs
+// Outputs (sensitive storage account keys intentionally omitted)
 // ─────────────────────────────────────────────────────────────────────────────
 output vmPublicIp string = pip.properties.dnsSettings.fqdn
 output vmPublicIpAddress string = pip.properties.ipAddress
 output vmFqdn string = pip.properties.dnsSettings.fqdn
 output storageAccountName string = storageAccountName
 output fileShareName string = fileShareName
-output storageAccountKey string = storageAccount.listKeys().keys[0].value
 output sshCommand string = 'ssh ${adminUsername}@${pip.properties.dnsSettings.fqdn}'
-output mountCommand string = 'sudo mount -t cifs //${storageAccountName}.file.core.windows.net/${fileShareName} /mnt/feenqr-data -o vers=3.0,username=${storageAccountName},password=${storageAccount.listKeys().keys[0].value},dir_mode=0777,file_mode=0777,serverino,mfsymlinks,actimeo=30'

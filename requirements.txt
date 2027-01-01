@@ -14,9 +14,9 @@ pandas-datareader
 yfinance
 yt-dlp
 investiny
-investipy
 newsapi-python
 newspaper3k
 beautifulsoup4
 lxml
 fastembed
+lxml-html-clean>=0.4.0

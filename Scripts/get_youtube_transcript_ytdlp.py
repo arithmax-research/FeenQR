@@ -13,6 +13,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+
+_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+TOTAL_YTDLP_BUDGET = 45.0
 
 
 def _parse_json3(path: str) -> str:
@@ -53,7 +57,7 @@ def _parse_vtt(path: str) -> str:
 
 def _extract_from_tmpdir(tmpdir: str, video_id: str) -> str:
     for ext, parser in (("json3", _parse_json3), ("vtt", _parse_vtt)):
-        matches = sorted(glob.glob(os.path.join(tmpdir, f"{video_id}*.{ext}")))
+        matches = sorted(glob.glob(os.path.join(glob.escape(tmpdir), f"{glob.escape(video_id)}*.{ext}")))
         for m in matches:
             try:
                 text = parser(m)
@@ -69,6 +73,7 @@ def _run_ytdlp_attempt(
     video_url: str,
     player_clients: str | None,
     cookies_src: str | None,
+    timeout: float = 45,
 ) -> tuple[str, str]:
     with tempfile.TemporaryDirectory(prefix="feenqr_yt_") as tmpdir:
         cmd = [
@@ -99,7 +104,7 @@ def _run_ytdlp_attempt(
 
         stderr = ""
         try:
-            res = subprocess.run(cmd, capture_output=True, text=True, cwd=tmpdir, timeout=45)
+            res = subprocess.run(cmd, capture_output=True, text=True, cwd=tmpdir, timeout=max(1, timeout))
             stderr = (res.stderr or "") + "\n" + (res.stdout or "")
         except Exception as e:
             stderr = str(e)
@@ -108,44 +113,7 @@ def _run_ytdlp_attempt(
         return text, stderr
 
 
-def get_transcript(video_id: str) -> dict:
-    video_url = f"https://www.youtube.com/watch?v={video_id}"
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    cookies_file = os.path.join(script_dir, "youtube_cookies.txt")
-    user_cookies = os.path.expanduser("~/.config/yt-dlp/cookies.txt")
-    active_cookies = (
-        cookies_file
-        if os.path.exists(cookies_file) and os.path.getsize(cookies_file) > 50
-        else (user_cookies if os.path.exists(user_cookies) else None)
-    )
-
-    last_stderr = ""
-
-    # Attempt 1: Android + iOS Innertube clients WITHOUT cookies (bypasses web HTTP 429 on VPN IPs)
-    # Attempt 2: yt-dlp default client (tv_downgraded etc.) WITH cookies (works on cloud IPs without PO token)
-    attempts: list[tuple[str | None, str | None]] = [
-        ("android,ios", None),
-        (None, active_cookies),
-        ("android,ios,web", active_cookies),
-        ("tv_embedded,web", active_cookies),
-    ]
-
-    for clients, cookies in attempts:
-        text, stderr = _run_ytdlp_attempt(video_id, video_url, clients, cookies)
-        if text:
-            return {
-                "success": True,
-                "video_id": video_id,
-                "language": "English",
-                "language_code": "en",
-                "is_generated": True,
-                "transcript": text,
-                "length": len(text),
-            }
-        if stderr:
-            last_stderr = stderr
-
-    # Fallback: youtube-transcript-api (v1.x instance API + v0.x classmethod compatibility)
+def _try_transcript_api(video_id: str):
     try:
         from youtube_transcript_api import YouTubeTranscriptApi
 
@@ -164,19 +132,61 @@ def get_transcript(video_id: str) -> dict:
                 for item in fetched
                 if item.get("text", "").strip()
             )
-        if full_text:
-            return {
-                "success": True,
-                "video_id": video_id,
-                "language": "English",
-                "language_code": "en",
-                "is_generated": True,
-                "transcript": full_text,
-                "length": len(full_text),
-            }
+        return full_text, ""
     except Exception as e:
-        if not last_stderr:
-            last_stderr = str(e)
+        return "", str(e)
+
+
+def _ok(video_id: str, text: str) -> dict:
+    return {
+        "success": True,
+        "video_id": video_id,
+        "language": "English",
+        "language_code": "en",
+        "is_generated": True,
+        "transcript": text,
+        "length": len(text),
+    }
+
+
+def get_transcript(video_id: str) -> dict:
+    if not isinstance(video_id, str) or not _VIDEO_ID_RE.match(video_id):
+        return {"success": False, "error": "Invalid video id", "video_id": str(video_id)[:32]}
+    video_url = f"https://www.youtube.com/watch?v={video_id}"
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    cookies_file = os.path.join(script_dir, "youtube_cookies.txt")
+    user_cookies = os.path.expanduser("~/.config/yt-dlp/cookies.txt")
+    active_cookies = (
+        cookies_file
+        if os.path.exists(cookies_file) and os.path.getsize(cookies_file) > 50
+        else (user_cookies if os.path.exists(user_cookies) else None)
+    )
+
+    # Attempt 1: Android + iOS Innertube clients WITHOUT cookies (bypasses web HTTP 429 on VPN IPs)
+    # Attempt 2: yt-dlp default client (tv_downgraded etc.) WITH cookies (works on cloud IPs without PO token)
+    attempts: list[tuple[str | None, str | None]] = [
+        ("android,ios", None),
+        (None, active_cookies),
+        ("android,ios,web", active_cookies),
+        ("tv_embedded,web", active_cookies),
+    ]
+
+    # Attempt youtube-transcript-api first (fast, no subprocess)
+    text, api_err = _try_transcript_api(video_id)
+    if text:
+        return _ok(video_id, text)
+    last_stderr = api_err
+
+    deadline = time.monotonic() + TOTAL_YTDLP_BUDGET
+    for clients, cookies in attempts:
+        remaining = deadline - time.monotonic()
+        if remaining <= 1:
+            break
+        text, stderr = _run_ytdlp_attempt(video_id, video_url, clients, cookies, remaining)
+        if text:
+            return _ok(video_id, text)
+        if stderr:
+            last_stderr = stderr
 
     err_msg = "Could not download subtitles with yt-dlp"
     if "Sign in to confirm" in last_stderr or "IpBlocked" in last_stderr or "429" in last_stderr:

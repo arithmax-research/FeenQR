@@ -38,7 +38,7 @@ def load_env_file(env_file='.env'):
 
                 # Finally set the environment variable
                 if key:
-                    os.environ[key] = value
+                    os.environ.setdefault(key, value)
 
 # Load environment variables when module is imported
 load_env_file()

@@ -3,17 +3,20 @@
 # Usage: ./refresh_youtube_cookies.sh [EC2_HOST]
 
 set -euo pipefail
+umask 077
 
 CYAN='\033[0;36m'
 BOLD='\033[1m'
 NC='\033[0m'
 info()  { echo -e "${CYAN}${BOLD}[INFO]${NC}  ${CYAN}$*${NC}"; }
 ok()    { echo -e "${CYAN}${BOLD}[ OK ]${NC} ${CYAN}$*${NC}"; }
+warn()  { echo -e "${CYAN}${BOLD}[WARN]${NC} ${CYAN}$*${NC}" >&2; }
 err()   { echo -e "${CYAN}${BOLD}[FAIL]${NC} ${CYAN}$*${NC}" >&2; }
 
 EC2_HOST="${1:-}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-LOCAL_COOKIES="/tmp/youtube_cookies_$$.txt"
+LOCAL_COOKIES="$(mktemp /tmp/youtube_cookies_XXXXXX.txt)"
+trap 'rm -f "$LOCAL_COOKIES"' EXIT
 
 # If no host provided, prompt for it
 if [ -z "$EC2_HOST" ]; then
@@ -42,13 +45,14 @@ fi
 ok "SSH connection successful"
 
 info "Exporting YouTube cookies from Chrome browser..."
-python3 -c "
+LOCAL_COOKIES="$LOCAL_COOKIES" python3 -c "
 import browser_cookie3, os
+out = os.environ['LOCAL_COOKIES']
 cj = browser_cookie3.chrome(domain_name='.youtube.com')
-with open('$LOCAL_COOKIES', 'w') as f:
+with open(out, 'w') as f:
     f.write('# Netscape HTTP Cookie File\n')
     for c in cj:
-        if c.domain and ('youtube.com' in c.domain or 'google.com' in c.domain):
+        if c.domain and (c.domain.lstrip('.').endswith(('youtube.com', 'googlevideo.com'))):
             f.write(f'{c.domain}\tTRUE\t{c.path}\tTRUE\t{int(c.expires) if c.expires else 0}\t{c.name}\t{c.value}\n')
 count = len([c for c in cj if c.domain and 'youtube.com' in c.domain])
 print(f'Exported {count} YouTube cookies')

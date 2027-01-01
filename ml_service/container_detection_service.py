@@ -14,8 +14,11 @@ import io
 from PIL import Image
 import logging
 import os
+import threading
 
 app = Flask(__name__)
+app.config['MAX_CONTENT_LENGTH'] = 25 * 1024 * 1024  # 25 MB upload cap
+Image.MAX_IMAGE_PIXELS = 50_000_000  # Prevent decompression bombs
 CORS(app)
 
 # Configure logging
@@ -24,15 +27,18 @@ logger = logging.getLogger(__name__)
 
 # Load YOLO model (pre-trained or custom trained on shipping containers)
 MODEL_PATH = os.getenv('YOLO_MODEL_PATH', 'container_detector_v8.pt')
+USING_COCO_FALLBACK = False
+_model_lock = threading.Lock()
 
 try:
     # Try to load custom-trained model
     model = YOLO(MODEL_PATH)
-    logger.info(f"Loaded custom container detection model: {MODEL_PATH}")
-except:
-    # Fallback to YOLOv8 base model and use 'car' class as proxy for containers
+    logger.info("Loaded custom container detection model")
+except Exception:
+    # Fallback to YOLOv8 base model and use vehicle/vessel proxy classes (car=2, bus=5, truck=7, boat=8)
     model = YOLO('yolov8n.pt')
-    logger.warning("Custom model not found, using YOLOv8n base model")
+    USING_COCO_FALLBACK = True
+    logger.warning("Custom model not found, using YOLOv8n base model (vehicle/vessel proxy classes)")
 
 # Container detection configuration
 CONTAINER_CONFIDENCE_THRESHOLD = 0.45
@@ -43,7 +49,7 @@ PORT_AREA_SCALE = 10  # Meters per pixel at 10m resolution (Sentinel-2)
 @app.route('/health', methods=['GET'])
 def health_check():
     """Health check endpoint"""
-    return jsonify({'status': 'healthy', 'model': MODEL_PATH}), 200
+    return jsonify({'status': 'healthy', 'usingFallbackModel': USING_COCO_FALLBACK}), 200
 
 
 @app.route('/detect-containers', methods=['POST'])
@@ -72,12 +78,13 @@ def detect_containers():
         # Preprocess for port analysis
         processed_image = preprocess_satellite_image(image)
         
-        # Run YOLO detection
-        results = model.predict(
-            processed_image,
-            conf=CONTAINER_CONFIDENCE_THRESHOLD,
-            verbose=False
-        )
+        # Run YOLO detection (serialized under lock for thread safety)
+        with _model_lock:
+            results = model.predict(
+                processed_image,
+                conf=CONTAINER_CONFIDENCE_THRESHOLD,
+                verbose=False
+            )
         
         # Extract container detections
         containers = extract_containers(results, image.shape)
@@ -98,18 +105,17 @@ def detect_containers():
         return jsonify(response), 200
         
     except Exception as e:
-        logger.error(f"Error detecting containers: {str(e)}", exc_info=True)
-        return jsonify({'error': str(e)}), 500
+        logger.error("Error detecting containers: %s", type(e).__name__, exc_info=True)
+        return jsonify({'error': 'Container detection failed'}), 500
 
 
 def decode_image(image_bytes):
     """Decode image from bytes to numpy array"""
     try:
-        # Try PIL first
-        image = Image.open(io.BytesIO(image_bytes))
-        return cv2.cvtColor(np.array(image), cv2.COLOR_RGB2BGR)
-    except:
-        # Fallback to cv2
+        with Image.open(io.BytesIO(image_bytes)) as pil_image:
+            rgb = pil_image.convert('RGB')
+            return cv2.cvtColor(np.array(rgb), cv2.COLOR_RGB2BGR)
+    except Exception:
         nparr = np.frombuffer(image_bytes, np.uint8)
         return cv2.imdecode(nparr, cv2.IMREAD_COLOR)
 
@@ -154,6 +160,8 @@ def extract_containers(results, image_shape):
             x1, y1, x2, y2 = box.xyxy[0].cpu().numpy()
             confidence = float(box.conf[0])
             class_id = int(box.cls[0])
+            if USING_COCO_FALLBACK and class_id not in (2, 5, 7, 8):
+                continue
             
             # Filter by size (containers should be a certain minimum size)
             width = x2 - x1

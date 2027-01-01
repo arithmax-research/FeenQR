@@ -67,3 +67,9 @@ live-gloom-sample/
 **/node_modules/
 Archive/
 learning-from/
+
+# Build output / runtime artifacts
+**/__pycache__/
+*.pyc
+**/*.log
+WebApp/Client/publish/

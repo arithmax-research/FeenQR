@@ -14,10 +14,6 @@ services:
       - type: bind
         source: /mnt/feenqr-data/cache
         target: /app/logs/dp-keys
-      - type: bind
-        source: ./caddy/Caddyfile
-        target: /etc/caddy/Caddyfile
-        read_only: true
     environment:
       # Use Azure Files mount for Qdrant storage
       QDRANT_STORAGE_PATH: /qdrant/storage
@@ -40,6 +36,8 @@ services:
         max-file: "3"
 
   qdrant:
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:-}
     volumes:
       - type: bind
         source: /mnt/feenqr-data/qdrant_storage
@@ -71,10 +69,10 @@ services:
         target: /etc/caddy/Caddyfile
         read_only: true
       - type: bind
-        source: /mnt/feenqr-data/caddy
+        source: /mnt/feenqr-data/caddy/data
         target: /data
       - type: bind
-        source: /mnt/feenqr-data/caddy
+        source: /mnt/feenqr-data/caddy/config
         target: /config
     depends_on:
       - feenqr-web

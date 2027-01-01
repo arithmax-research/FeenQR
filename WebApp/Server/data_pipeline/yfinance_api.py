@@ -295,8 +295,10 @@ def get_google_search_data(ticker):
     """Get financial data using Google Search API"""
     try:
         # Use Google Search API credentials from appsettings.json
-        api_key = "AIzaSyDYJVpcewQUGMGkQkp96I7X8cPjAuzSRV0"
-        search_engine_id = "81db24ee2e0554e76"
+        api_key = os.getenv("GOOGLE_SEARCH_API_KEY")
+        search_engine_id = os.getenv("GOOGLE_SEARCH_ENGINE_ID")
+        if not api_key or not search_engine_id:
+            return None
         
         # Search for financial data
         search_query = f"{ticker} stock financial data market cap P/E ratio"
@@ -354,4 +356,4 @@ def health_check():
     return jsonify({'status': 'healthy', 'service': 'yfinance-api'})
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5001, debug=True)
+    app.run(host=os.getenv('FLASK_HOST', '127.0.0.1'), port=int(os.getenv('FLASK_PORT', '5001')), debug=os.getenv('FLASK_DEBUG', 'false').lower() == 'true')

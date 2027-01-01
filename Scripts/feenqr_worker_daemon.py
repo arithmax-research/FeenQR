@@ -8,6 +8,11 @@ import os
 import struct
 import sys
 
+MAX_FRAME_BYTES = 16 * 1024 * 1024
+_PROTO_OUT = sys.stdout.buffer
+# Redirect stray prints to stderr so they cannot corrupt the framed protocol.
+sys.stdout = sys.stderr
+
 
 def read_frame():
     header = sys.stdin.buffer.read(4)
@@ -16,6 +21,9 @@ def read_frame():
     (length,) = struct.unpack(">I", header)
     if length == 0:
         return {}
+    if length > MAX_FRAME_BYTES:
+        sys.stderr.write(f"frame too large: {length}\n")
+        return None
     body = sys.stdin.buffer.read(length)
     if not body or len(body) < length:
         return None
@@ -24,9 +32,9 @@ def read_frame():
 
 def write_frame(obj):
     raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
-    sys.stdout.buffer.write(struct.pack(">I", len(raw)))
-    sys.stdout.buffer.write(raw)
-    sys.stdout.buffer.flush()
+    _PROTO_OUT.write(struct.pack(">I", len(raw)))
+    _PROTO_OUT.write(raw)
+    _PROTO_OUT.flush()
 
 
 def handle_request(req):

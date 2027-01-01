@@ -112,4 +112,14 @@ requirements.txt
 Procfile
 *.yaml
 *.yml
-!appsettings.json
+
+# Secrets must never enter the build context / image layers
+appsettings.json
+appsettings.*.json
+Scripts/youtube_cookies.txt
+*cookies*.txt
+**/publish/
+**/*.log
+**/__pycache__/
+vpn/
+logs/

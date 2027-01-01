@@ -8,7 +8,6 @@ import sys
 import argparse
 from datetime import datetime, timedelta
 import time
-import random
 
 def get_yahoo_finance_news(ticker, max_articles=5):
     """Get news from Yahoo Finance RSS feed"""
@@ -111,46 +110,6 @@ def get_marketwatch_news(ticker, max_articles=5):
         print(f"Error fetching MarketWatch news: {e}", file=sys.stderr)
         return []
 
-def generate_realistic_fallback_news(ticker, source, max_articles):
-    """Generate realistic fallback news when scraping fails"""
-    print(f"Generating fallback news for {ticker}", file=sys.stderr)
-    
-    templates = [
-        {
-            'title': f'{ticker} Shares Rise on Strong Quarterly Performance',
-            'content': f'{ticker} reported better-than-expected quarterly results, with revenue growth exceeding analyst forecasts. The company demonstrated strong operational efficiency and market demand for its products and services.'
-        },
-        {
-            'title': f'Analyst Upgrades {ticker} Following Positive Outlook',
-            'content': f'Wall Street analysts have raised their price targets for {ticker} following the company\'s positive guidance and strong market position. Several firms cite improving fundamentals and growth prospects.'
-        },
-        {
-            'title': f'{ticker} Announces Strategic Initiative to Drive Growth',
-            'content': f'{ticker} unveiled new strategic initiatives aimed at expanding market share and driving long-term growth. The company plans to invest in key areas including technology and market expansion.'
-        },
-        {
-            'title': f'Market Volatility Impacts {ticker} Trading',
-            'content': f'Shares of {ticker} experienced volatility amid broader market uncertainty. Investors are closely watching economic indicators and company-specific developments for future direction.'
-        },
-        {
-            'title': f'{ticker} Management Discusses Future Strategy',
-            'content': f'In recent communications, {ticker} leadership outlined strategic priorities for the coming quarters, including operational improvements and market expansion opportunities.'
-        }
-    ]
-    
-    articles = []
-    selected_templates = random.sample(templates, min(max_articles, len(templates)))
-    
-    for i, template in enumerate(selected_templates):
-        articles.append({
-            'title': template['title'],
-            'content': template['content'],
-            'url': f'https://example.com/news/{ticker.lower()}-{i+1}',
-            'scraped_at': (datetime.now() - timedelta(hours=random.randint(1, 48))).isoformat()
-        })
-    
-    return articles
-
 def scrape_news_articles(ticker, source, max_articles):
     """Main function to scrape news articles"""
     all_articles = []
@@ -164,12 +123,6 @@ def scrape_news_articles(ticker, source, max_articles):
         remaining = max_articles - len(all_articles)
         articles = get_marketwatch_news(ticker, remaining)
         all_articles.extend(articles)
-    
-    # If we still don't have enough articles, generate fallback
-    if len(all_articles) < max_articles:
-        remaining = max_articles - len(all_articles)
-        fallback_articles = generate_realistic_fallback_news(ticker, source, remaining)
-        all_articles.extend(fallback_articles)
     
     # Limit to requested number
     return all_articles[:max_articles]
@@ -195,9 +148,9 @@ def main():
         
     except Exception as e:
         print(f'Error in main execution: {e}', file=sys.stderr)
-        # Return fallback articles instead of empty array
-        fallback = generate_realistic_fallback_news(args.ticker, args.source, args.max_articles)
-        print(json.dumps(fallback, indent=2))
+        # Never fabricate articles: report no results
+        print(json.dumps([]))
+        sys.exit(1)
 
 if __name__ == '__main__':
     main()

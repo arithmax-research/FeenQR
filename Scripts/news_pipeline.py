@@ -380,19 +380,19 @@ def _search_newsapi(ticker: str, source: str, page_size: int = 15) -> List[str]:
     try:
         response = requests.get(
             "https://newsapi.org/v2/everything",
+            headers={"X-Api-Key": NEWSAPI_KEY},
             params={
                 "q": query,
                 "language": "en",
                 "sortBy": "relevancy",
                 "pageSize": page_size,
-                "apiKey": NEWSAPI_KEY,
             },
             timeout=30,
         )
         response.raise_for_status()
         results = response.json()
     except Exception as exc:
-        print(f"[ERROR] NewsAPI call failed: {exc}", file=sys.stderr)
+        print(f"[ERROR] NewsAPI call failed: {type(exc).__name__}", file=sys.stderr)
         return []
 
     articles_data = results.get("articles", [])
