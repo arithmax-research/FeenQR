@@ -75,6 +75,7 @@ def _run_ytdlp_attempt(
             "yt-dlp",
             "--no-warnings",
             "--skip-download",
+            "--ignore-no-formats-error",
             "--write-sub",
             "--write-auto-sub",
             "--sub-lang",
