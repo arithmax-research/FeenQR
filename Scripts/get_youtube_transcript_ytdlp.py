@@ -67,7 +67,7 @@ def _extract_from_tmpdir(tmpdir: str, video_id: str) -> str:
 def _run_ytdlp_attempt(
     video_id: str,
     video_url: str,
-    player_clients: str,
+    player_clients: str | None,
     cookies_src: str | None,
 ) -> tuple[str, str]:
     with tempfile.TemporaryDirectory(prefix="feenqr_yt_") as tmpdir:
@@ -82,13 +82,13 @@ def _run_ytdlp_attempt(
             "en,en-orig,en-US,en-GB,en.*",
             "--sub-format",
             "json3/vtt/best",
-            "--extractor-args",
-            f"youtube:player_client={player_clients}",
             "--js-runtimes",
             "deno",
             "--output",
             "%(id)s",
         ]
+        if player_clients:
+            cmd.extend(["--extractor-args", f"youtube:player_client={player_clients}"])
         # Copy cookies to temp dir so yt-dlp never corrupts the source cookie file in-place
         if cookies_src and os.path.exists(cookies_src) and os.path.getsize(cookies_src) > 50:
             tmp_cookies = os.path.join(tmpdir, "cookies.txt")
@@ -122,8 +122,10 @@ def get_transcript(video_id: str) -> dict:
     last_stderr = ""
 
     # Attempt 1: Android + iOS Innertube clients WITHOUT cookies (bypasses web HTTP 429 on VPN IPs)
-    attempts: list[tuple[str, str | None]] = [
+    # Attempt 2: yt-dlp default client (tv_downgraded etc.) WITH cookies (works on cloud IPs without PO token)
+    attempts: list[tuple[str | None, str | None]] = [
         ("android,ios", None),
+        (None, active_cookies),
         ("android,ios,web", active_cookies),
         ("tv_embedded,web", active_cookies),
     ]
