@@ -1,1 +1,0 @@
-web: dotnet ./QuantResearchAgent.dll
